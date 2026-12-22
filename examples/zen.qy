@@ -1,0 +1,49 @@
+import time
+
+def angka_random_native(seed, batas_bawah, batas_atas):
+    a = 1664525
+    c = 1013904223
+    m = 2**32
+    angka_acak = (a * seed + c) % m
+    return batas_bawah + (angka_acak % (batas_atas - batas_bawah + 1))
+
+def binary_search(data, target):
+    kiri = 0
+    kanan = len(data) - 1
+    langkah = 0
+
+    while kiri <= kanan:
+        langkah += 1
+        tengah = (kiri + kanan) // 2
+        nilai_tengah = data[tengah]
+
+        if nilai_tengah == target:
+            return tengah, langkah
+        elif nilai_tengah < target:
+            kiri = tengah + 1
+        else:
+            kanan = tengah - 1
+
+    return -1, langkah
+
+batas_maks = 2_000_000
+data_2_juta = range(1, batas_maks + 1)
+
+seed_input = 42069
+target = angka_random_native(seed_input, 1, batas_maks)
+
+print(f"Mencari angka {target:,} di dalam {batas_maks:,} data...")
+
+mulai = time.perf_counter()
+indeks, total_langkah = binary_search(data_2_juta, target)
+selesai = time.perf_counter()
+
+waktu_ms = (selesai - mulai) * 1000
+
+if indeks != -1:
+    print(f"-> Ditemukan di indeks ke-{indeks:,}!")
+    print(f"-> Hanya butuh {total_langkah} langkah perbandingan.")
+    print(f"-> Waktu eksekusi: {waktu_ms:.4f} ms")
+else:
+    print("-> Angka tidak ditemukan.")
+ 

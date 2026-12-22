@@ -1,0 +1,470 @@
+\\ Qython: port dari Python/assemble.c (CPython)
+\\ Cakupan tahap 2: encoding bytecode (EXTENDED_ARG + cache), location table,
+\\ exception table, resolusi jump. makecode/const cache tidak ada (butuh runtime objek).
+\\ Instruksi disimpan datar di array i64 dengan 11 field per instruksi.
+#use(opcodes.obh)
+
+const var W = 11
+set(W == int) = true
+const var F_OP = 0
+set(F_OP == int) = true
+const var F_ARG = 1
+set(F_ARG == int) = true
+const var F_LINE = 2
+set(F_LINE == int) = true
+const var F_ENDLINE = 3
+set(F_ENDLINE == int) = true
+const var F_COL = 4
+set(F_COL == int) = true
+const var F_ENDCOL = 5
+set(F_ENDCOL == int) = true
+const var F_HLABEL = 6
+set(F_HLABEL == int) = true
+const var F_HDEPTH = 7
+set(F_HDEPTH == int) = true
+const var F_HLASTI = 8
+set(F_HLASTI == int) = true
+const var F_TARGET = 9
+set(F_TARGET == int) = true
+const var F_OFFSET = 10
+set(F_OFFSET == int) = true
+const var NO_LOC = -1
+set(NO_LOC == int) = true
+const var NEXT_LOC = -2
+set(NEXT_LOC == int) = true
+const var LOC_SHORT0 = 0
+set(LOC_SHORT0 == int) = true
+const var LOC_ONE_LINE0 = 10
+set(LOC_ONE_LINE0 == int) = true
+const var LOC_NO_COLUMNS = 13
+set(LOC_NO_COLUMNS == int) = true
+const var LOC_LONG = 14
+set(LOC_LONG == int) = true
+const var LOC_NONE = 15
+set(LOC_NONE == int) = true
+const var END_SEND_OFFSET = 6
+set(END_SEND_OFFSET == int) = true
+
+\\ ---- predikat opcode (pengganti pycore_opcode_metadata.h / pycore_opcode_utils.h) ----
+
+func(is_pseudo_instr(i64 op)) -> i64:
+  if op >= 256:
+    return 1
+  end
+  return 0
+end
+
+func(has_jump(i64 op)) -> i64:
+  when op:
+    is JUMP_FORWARD, JUMP_BACKWARD, JUMP_BACKWARD_NO_INTERRUPT:
+      return 1
+    is POP_JUMP_IF_FALSE, POP_JUMP_IF_NONE, POP_JUMP_IF_NOT_NONE, POP_JUMP_IF_TRUE:
+      return 1
+    is FOR_ITER, SEND, END_ASYNC_FOR, JUMP, JUMP_NO_INTERRUPT:
+      return 1
+    else:
+      return 0
+  end
+end
+
+func(is_backwards_jump(i64 op)) -> i64:
+  if op == JUMP_BACKWARD or op == JUMP_BACKWARD_NO_INTERRUPT:
+    return 1
+  end
+  return 0
+end
+
+func(is_terminator(i64 op)) -> i64:
+  when op:
+    is JUMP, JUMP_NO_INTERRUPT, JUMP_FORWARD, JUMP_BACKWARD, JUMP_BACKWARD_NO_INTERRUPT:
+      return 1
+    is RETURN_VALUE, RAISE_VARARGS, RERAISE:
+      return 1
+    else:
+      return 0
+  end
+end
+
+\\ Jumlah entri CACHE per opcode. Hanya subset yang umum (header metadata asli tidak ada di zip).
+func(cache_size(i64 op)) -> i64:
+  when op:
+    is LOAD_GLOBAL:
+      return 4
+    is LOAD_ATTR, BINARY_OP:
+      return 5
+    is STORE_ATTR:
+      return 4
+    is CALL, CALL_KW, TO_BOOL:
+      return 3
+    is COMPARE_OP, CONTAINS_OP, FOR_ITER, SEND, STORE_SUBSCR, UNPACK_SEQUENCE, LOAD_SUPER_ATTR:
+      return 1
+    is JUMP_BACKWARD, POP_JUMP_IF_FALSE, POP_JUMP_IF_NONE, POP_JUMP_IF_NOT_NONE, POP_JUMP_IF_TRUE:
+      return 1
+    else:
+      return 0
+  end
+end
+
+\\ ---- instr_size ----
+
+func(instr_size(array ins, i64 i)) -> i64:
+  var base = i * W
+  set(base == i64) = true
+  var oparg = ins[base + F_ARG]
+  set(oparg == i64) = true
+  var opc = ins[base + F_OP]
+  set(opc == i64) = true
+  var ext = 0
+  set(ext == i64) = true
+  if oparg > 0xFFFFFF:
+    ext = ext + 1
+  end
+  if oparg > 0xFFFF:
+    ext = ext + 1
+  end
+  if oparg > 0xFF:
+    ext = ext + 1
+  end
+  return ext + 1 + cache_size(opc)
+end
+
+\\ ---- exception table ----
+
+func(write_except_item(array ext, i64 value, i64 msb)) -> i64:
+  var m = msb
+  set(m == i64) = true
+  if value >= (1 << 24):
+    ext.push((value >> 24) | 64 | m)
+    m = 0
+  end
+  if value >= (1 << 18):
+    ext.push(((value >> 18) & 0x3f) | 64 | m)
+    m = 0
+  end
+  if value >= (1 << 12):
+    ext.push(((value >> 12) & 0x3f) | 64 | m)
+    m = 0
+  end
+  if value >= (1 << 6):
+    ext.push(((value >> 6) & 0x3f) | 64 | m)
+    m = 0
+  end
+  ext.push((value & 0x3f) | m)
+  return 0
+end
+
+func(emit_except_entry(array ext, i64 start, i64 stop_at, i64 target, i64 startdepth, i64 lasti)) -> i64:
+  var depth = startdepth - 1
+  set(depth == i64) = true
+  if lasti > 0:
+    depth = depth - 1
+  end
+  check(stop_at > start, "assert(end > start)")
+  check(depth >= 0, "assert(depth >= 0)")
+  var depth_lasti = (depth << 1) | lasti
+  set(depth_lasti == i64) = true
+  write_except_item(ext, start, 128)
+  write_except_item(ext, stop_at - start, 0)
+  write_except_item(ext, target, 0)
+  write_except_item(ext, depth_lasti, 0)
+  return 0
+end
+
+func(assemble_exception_table(array ext, array ins, i64 n)) -> i64:
+  var ioffset = 0
+  set(ioffset == i64) = true
+  var hl = -1
+  set(hl == i64) = true
+  var hd = -1
+  set(hd == i64) = true
+  var hp = -1
+  set(hp == i64) = true
+  var start = -1
+  set(start == i64) = true
+  range(i, 0, n):
+    var b = i * W
+    set(b == i64) = true
+    if ins[b + F_HLABEL] != hl:
+      if hl >= 0:
+        emit_except_entry(ext, start, ioffset, ins[hl * W + F_OFFSET], hd, hp)
+      end
+      start = ioffset
+      hl = ins[b + F_HLABEL]
+      hd = ins[b + F_HDEPTH]
+      hp = ins[b + F_HLASTI]
+    end
+    ioffset = ioffset + instr_size(ins, i)
+  end
+  if hl >= 0:
+    emit_except_entry(ext, start, ioffset, ins[hl * W + F_OFFSET], hd, hp)
+  end
+  return 0
+end
+
+\\ ---- location table ----
+
+func(write_varint(array lnt, i64 val)) -> i64:
+  var v = val
+  set(v == i64) = true
+  while v >= 64:
+    lnt.push(64 | (v & 63))
+    v = v >> 6
+  end
+  lnt.push(v)
+  return 0
+end
+
+func(write_signed_varint(array lnt, i64 val)) -> i64:
+  var u = 0
+  set(u == i64) = true
+  if val < 0:
+    u = ((0 - val) << 1) | 1
+  else:
+    u = val << 1
+  end
+  write_varint(lnt, u)
+  return 0
+end
+
+func(write_loc_first_byte(array lnt, i64 code, i64 length)) -> i64:
+  lnt.push(128 | (code << 3) | (length - 1))
+  return 0
+end
+
+\\ st[0] = a_lineno (baris instruksi terakhir yang sudah ditulis)
+func(write_location_entry(array lnt, array st, i64 lineno, i64 end_lineno, i64 col, i64 end_col, i64 isize)) -> i64:
+  if lineno == NO_LOC:
+    write_loc_first_byte(lnt, LOC_NONE, isize)
+    return 0
+  end
+  var line_delta = lineno - st[0]
+  set(line_delta == i64) = true
+  if col < 0 or end_col < 0:
+    if end_lineno == lineno or end_lineno < 0:
+      write_loc_first_byte(lnt, LOC_NO_COLUMNS, isize)
+      write_signed_varint(lnt, line_delta)
+      st[0] = lineno
+      return 0
+    end
+  elseif end_lineno == lineno:
+    if line_delta == 0 and col < 80 and end_col - col < 16 and end_col >= col:
+      write_loc_first_byte(lnt, LOC_SHORT0 + (col >> 3), isize)
+      lnt.push(((col & 7) << 4) | (end_col - col))
+      return 0
+    end
+    if line_delta >= 0 and line_delta < 3 and col < 128 and end_col < 128:
+      write_loc_first_byte(lnt, LOC_ONE_LINE0 + line_delta, isize)
+      lnt.push(col)
+      lnt.push(end_col)
+      st[0] = lineno
+      return 0
+    end
+  end
+  write_loc_first_byte(lnt, LOC_LONG, isize)
+  write_signed_varint(lnt, line_delta)
+  write_varint(lnt, end_lineno - lineno)
+  write_varint(lnt, col + 1)
+  write_varint(lnt, end_col + 1)
+  st[0] = lineno
+  return 0
+end
+
+func(emit_location(array lnt, array st, i64 lineno, i64 end_lineno, i64 col, i64 end_col, i64 isize)) -> i64:
+  var left = isize
+  set(left == i64) = true
+  if left == 0:
+    return 0
+  end
+  while left > 8:
+    write_location_entry(lnt, st, lineno, end_lineno, col, end_col, 8)
+    left = left - 8
+  end
+  write_location_entry(lnt, st, lineno, end_lineno, col, end_col, left)
+  return 0
+end
+
+func(assemble_location_info(array lnt, array st, array ins, i64 n, i64 firstlineno)) -> i64:
+  st[0] = firstlineno
+  \\ NEXT_LOCATION diganti dari belakang ke depan
+  range(i, n - 1, -1, -1):
+    var b = i * W
+    set(b == i64) = true
+    if ins[b + F_LINE] == NEXT_LOC and ins[b + F_ENDLINE] == NEXT_LOC and ins[b + F_COL] == NEXT_LOC and ins[b + F_ENDCOL] == NEXT_LOC:
+      if is_terminator(ins[b + F_OP]) == 1:
+        ins[b + F_LINE] = NO_LOC
+        ins[b + F_ENDLINE] = NO_LOC
+        ins[b + F_COL] = NO_LOC
+        ins[b + F_ENDCOL] = NO_LOC
+      else:
+        check(i < n - 1, "NEXT_LOCATION pada instruksi terakhir")
+        ins[b + F_LINE] = ins[b + W + F_LINE]
+        ins[b + F_ENDLINE] = ins[b + W + F_ENDLINE]
+        ins[b + F_COL] = ins[b + W + F_COL]
+        ins[b + F_ENDCOL] = ins[b + W + F_ENDCOL]
+      end
+    end
+  end
+  var cl = -1
+  set(cl == i64) = true
+  var cel = -1
+  set(cel == i64) = true
+  var cc = -1
+  set(cc == i64) = true
+  var cec = -1
+  set(cec == i64) = true
+  var size = 0
+  set(size == i64) = true
+  range(j, 0, n):
+    var q = j * W
+    set(q == i64) = true
+    var same = 1
+    set(same == i64) = true
+    if ins[q + F_LINE] != cl or ins[q + F_ENDLINE] != cel or ins[q + F_COL] != cc or ins[q + F_ENDCOL] != cec:
+      same = 0
+    end
+    if same == 0:
+      emit_location(lnt, st, cl, cel, cc, cec, size)
+      cl = ins[q + F_LINE]
+      cel = ins[q + F_ENDLINE]
+      cc = ins[q + F_COL]
+      cec = ins[q + F_ENDCOL]
+      size = 0
+    end
+    size = size + instr_size(ins, j)
+  end
+  emit_location(lnt, st, cl, cel, cc, cec, size)
+  return 0
+end
+
+\\ ---- bytecode ----
+
+func(write_instr(array code, array ins, i64 i, i64 ilen)) -> i64:
+  var b = i * W
+  set(b == i64) = true
+  var opc = ins[b + F_OP]
+  set(opc == i64) = true
+  var oparg = ins[b + F_ARG]
+  set(oparg == i64) = true
+  var caches = cache_size(opc)
+  set(caches == i64) = true
+  var units = ilen - caches
+  set(units == i64) = true
+  check(is_pseudo_instr(opc) == 0, "opcode pseudo tidak boleh di-assemble")
+  check(units >= 1 and units <= 4, "ukuran instruksi tidak valid")
+  if units >= 4:
+    code.push(EXTENDED_ARG)
+    code.push((oparg >> 24) & 0xFF)
+  end
+  if units >= 3:
+    code.push(EXTENDED_ARG)
+    code.push((oparg >> 16) & 0xFF)
+  end
+  if units >= 2:
+    code.push(EXTENDED_ARG)
+    code.push((oparg >> 8) & 0xFF)
+  end
+  code.push(opc)
+  code.push(oparg & 0xFF)
+  range(k, 0, caches):
+    code.push(CACHE)
+    code.push(0)
+  end
+  return 0
+end
+
+\\ ---- resolusi jump ----
+
+func(resolve_unconditional_jumps(array ins, i64 n)) -> i64:
+  range(i, 0, n):
+    var b = i * W
+    set(b == i64) = true
+    var fwd = 0
+    set(fwd == i64) = true
+    if ins[b + F_ARG] > i:
+      fwd = 1
+    end
+    var opc = ins[b + F_OP]
+    set(opc == i64) = true
+    if opc == JUMP:
+      if fwd == 1:
+        ins[b + F_OP] = JUMP_FORWARD
+      else:
+        ins[b + F_OP] = JUMP_BACKWARD
+      end
+    elseif opc == JUMP_NO_INTERRUPT:
+      if fwd == 1:
+        ins[b + F_OP] = JUMP_FORWARD
+      else:
+        ins[b + F_OP] = JUMP_BACKWARD_NO_INTERRUPT
+      end
+    else:
+      check(has_jump(opc) == 0 or is_pseudo_instr(opc) == 0, "jump pseudo tersisa")
+    end
+  end
+  return 0
+end
+
+func(resolve_jump_offsets(array ins, i64 n)) -> i64:
+  range(i, 0, n):
+    var b = i * W
+    set(b == i64) = true
+    if has_jump(ins[b + F_OP]) == 1:
+      ins[b + F_TARGET] = ins[b + F_ARG]
+    end
+  end
+  loop:
+    var totsize = 0
+    set(totsize == i64) = true
+    range(j, 0, n):
+      ins[j * W + F_OFFSET] = totsize
+      totsize = totsize + instr_size(ins, j)
+    end
+    var recompile = 0
+    set(recompile == i64) = true
+    var offset = 0
+    set(offset == i64) = true
+    range(k, 0, n):
+      var q = k * W
+      set(q == i64) = true
+      var isize = instr_size(ins, k)
+      set(isize == i64) = true
+      offset = offset + isize
+      if has_jump(ins[q + F_OP]) == 1:
+        var tgt = ins[ins[q + F_TARGET] * W + F_OFFSET]
+        set(tgt == i64) = true
+        ins[q + F_ARG] = tgt
+        if ins[q + F_OP] == END_ASYNC_FOR:
+          ins[q + F_ARG] = offset - tgt - END_SEND_OFFSET
+        elseif tgt < offset:
+          check(is_backwards_jump(ins[q + F_OP]) == 1, "jump mundur harus opcode backward")
+          ins[q + F_ARG] = offset - tgt
+        else:
+          check(is_backwards_jump(ins[q + F_OP]) == 0, "jump maju tidak boleh opcode backward")
+          ins[q + F_ARG] = tgt - offset
+        end
+        if instr_size(ins, k) != isize:
+          recompile = 1
+        end
+      end
+    end
+    if recompile == 0:
+      stop
+    end
+  end
+  return 0
+end
+
+\\ ---- pipeline utama (setara _PyAssemble_MakeCodeObject tanpa membuat code object) ----
+\\ Masukan sudah berupa indeks instruksi (label map sudah diterapkan).
+func(qy_assemble(array code, array lnt, array ext, array ins, i64 n, i64 firstlineno)) -> i64:
+  var st = [0]
+  set(st == array) = true
+  resolve_unconditional_jumps(ins, n)
+  resolve_jump_offsets(ins, n)
+  range(i, 0, n):
+    write_instr(code, ins, i, instr_size(ins, i))
+  end
+  assemble_location_info(lnt, st, ins, n, firstlineno)
+  assemble_exception_table(ext, ins, n)
+  return 0
+end

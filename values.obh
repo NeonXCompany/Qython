@@ -1,0 +1,1328 @@
+\\ Qython: nilai bertag 64-bit (int < 2^52; tag di bit atas) + operasi runtime
+#use(opcodes.obh)
+const var T_INT = 0
+set(T_INT == int) = true
+const var T_STR = 1
+set(T_STR == int) = true
+const var T_FN = 2
+set(T_FN == int) = true
+const var T_FLT = 3
+set(T_FLT == int) = true
+const var T_LST = 4
+set(T_LST == int) = true
+const var T_DCT = 5
+set(T_DCT == int) = true
+const var T_BOOL = 6
+set(T_BOOL == int) = true
+const var T_NONE = 7
+set(T_NONE == int) = true
+const var T_TUP = 8
+set(T_TUP == int) = true
+const var T_CLS = 9
+set(T_CLS == int) = true
+const var T_INS = 10
+set(T_INS == int) = true
+const var T_NAT = 11
+set(T_NAT == int) = true
+const var STRBASE = 4503599627370496
+set(STRBASE == i64) = true
+const var FNBASE = 9007199254740992
+set(FNBASE == i64) = true
+const var FLTBASE = 13510798882111488
+set(FLTBASE == i64) = true
+const var LSTBASE = 18014398509481984
+set(LSTBASE == i64) = true
+const var DCTBASE = 22517998136852480
+set(DCTBASE == i64) = true
+const var BOOLBASE = 27021597764222976
+set(BOOLBASE == i64) = true
+const var NONEV = 31525197391593472
+set(NONEV == i64) = true
+const var TUPBASE = 36028797018963968
+set(TUPBASE == i64) = true
+const var CLSBASE = 40532396646334464
+set(CLSBASE == i64) = true
+const var INSBASE = 45035996273704960
+set(INSBASE == i64) = true
+const var NATBASE = 49539595901075456
+set(NATBASE == i64) = true
+const var UNDEF = -9223372036854775807
+set(UNDEF == i64) = true
+const var Q_BUILD_LIST = 303
+set(Q_BUILD_LIST == int) = true
+const var Q_BUILD_TUPLE = 304
+set(Q_BUILD_TUPLE == int) = true
+const var Q_BUILD_DICT = 305
+set(Q_BUILD_DICT == int) = true
+const var Q_SUBSCR = 306
+set(Q_SUBSCR == int) = true
+const var Q_STORE_SUBSCR = 307
+set(Q_STORE_SUBSCR == int) = true
+const var Q_SLICE = 308
+set(Q_SLICE == int) = true
+const var Q_LOAD_ATTR = 309
+set(Q_LOAD_ATTR == int) = true
+const var Q_STORE_ATTR = 310
+set(Q_STORE_ATTR == int) = true
+const var Q_CALL_METHOD = 311
+set(Q_CALL_METHOD == int) = true
+const var Q_CALL_SUPER = 312
+set(Q_CALL_SUPER == int) = true
+const var Q_BUILTIN = 313
+set(Q_BUILTIN == int) = true
+const var Q_FORMAT = 314
+set(Q_FORMAT == int) = true
+const var Q_BUILD_STR = 315
+set(Q_BUILD_STR == int) = true
+const var Q_CONTAINS = 316
+set(Q_CONTAINS == int) = true
+const var Q_IS = 317
+set(Q_IS == int) = true
+const var Q_COPY = 318
+set(Q_COPY == int) = true
+const var Q_UNPACK = 319
+set(Q_UNPACK == int) = true
+const var Q_ITER = 320
+set(Q_ITER == int) = true
+const var Q_LEN = 321
+set(Q_LEN == int) = true
+const var Q_TRY = 322
+set(Q_TRY == int) = true
+const var Q_ENDTRY = 323
+set(Q_ENDTRY == int) = true
+const var Q_RAISE = 324
+set(Q_RAISE == int) = true
+const var Q_EXC_MATCH = 325
+set(Q_EXC_MATCH == int) = true
+const var Q_MAKE_CLASS = 326
+set(Q_MAKE_CLASS == int) = true
+const var Q_CALLKW = 327
+set(Q_CALLKW == int) = true
+const var Q_CALLMKW = 328
+set(Q_CALLMKW == int) = true
+const var Q_PRINT_KW = 329
+set(Q_PRINT_KW == int) = true
+const var Q_LIST_APPEND = 330
+set(Q_LIST_APPEND == int) = true
+const var Q_DICT_SET = 331
+set(Q_DICT_SET == int) = true
+const var Q_DELSUBSCR = 332
+set(Q_DELSUBSCR == int) = true
+
+func(tag_of(i64 v)) -> i64:
+  if v < STRBASE:
+    return 0
+  end
+  return v / STRBASE
+end
+
+func(mkbool(i64 b)) -> i64:
+  return BOOLBASE + b
+end
+
+func(newstr(Ctx& c, strings s)) -> i64:
+  auto it = c.sintern.find(s);
+  if it != c.sintern.end():
+    return STRBASE + it->second
+  end
+  c.strs.push_back(s);
+  i64 idx = static_cast<i64>(c.strs.size()) - 1
+  c.sintern[s] = idx;
+  return STRBASE + idx
+end
+
+func(newfloat(Ctx& c, double d)) -> i64:
+  c.floats.push_back(d);
+  return FLTBASE + static_cast<i64>(c.floats.size()) - 1
+end
+
+func(new_seq(Ctx& c, i64 tag)) -> i64:
+  c.lists.push_back({});
+  return tag * STRBASE + static_cast<i64>(c.lists.size()) - 1
+end
+
+func(as_dbl(Ctx& c, i64 v)) -> double:
+  i64 t = tag_of(v)
+  if t == T_FLT:
+    return c.floats[v - FLTBASE]
+  end
+  if t == T_BOOL:
+    return static_cast<double>(v - BOOLBASE)
+  end
+  return static_cast<double>(v)
+end
+
+func(is_num(i64 v)) -> i64:
+  i64 t = tag_of(v)
+  if t == T_INT or t == T_FLT or t == T_BOOL:
+    return 1
+  end
+  return 0
+end
+
+func(is_seq(i64 v)) -> i64:
+  i64 t = tag_of(v)
+  if t == T_LST or t == T_TUP:
+    return 1
+  end
+  return 0
+end
+
+func(new_instance(Ctx& c, i64 clsval)) -> i64:
+  Inst ins;
+  ins.cls = clsval - CLSBASE;
+  c.insts.push_back(ins);
+  return INSBASE + static_cast<i64>(c.insts.size()) - 1
+end
+
+func(is_exc_cls(Ctx& c, i64 ci)) -> i64:
+  i64 k = ci
+  while k >= 0:
+    if k == 0:
+      return 1
+    end
+    k = c.classes[k].base
+  end
+  return 0
+end
+
+func(is_sub(Ctx& c, i64 ci, i64 target)) -> i64:
+  i64 k = ci
+  while k >= 0:
+    if k == target:
+      return 1
+    end
+    k = c.classes[k].base
+  end
+  return 0
+end
+
+func(find_method(Ctx& c, i64 ci, strings name)) -> i64:
+  i64 k = ci
+  while k >= 0:
+    auto it = c.classes[k].methods.find(name);
+    if it != c.classes[k].methods.end():
+      return it->second
+    end
+    k = c.classes[k].base
+  end
+  return 0
+end
+
+func(throw_err(Ctx& c, strings ename, strings msg)) -> i64:
+  if c.err == 0:
+    i64 ci = c.bclass[ename]
+    i64 inst = new_instance(c, CLSBASE + ci)
+    c.insts[inst - INSBASE].attrs["msg"] = newstr(c, msg);
+    c.err = inst
+  end
+  return NONEV
+end
+
+func(fmt_float(double d)) -> strings:
+  if std::isnan(d):
+    return "nan"
+  end
+  if d > 1.7e308:
+    return "inf"
+  end
+  if d < -1.7e308:
+    return "-inf"
+  end
+  char buf[64];
+  auto res = std::to_chars(buf, buf + 64, d, std::chars_format::scientific);
+  std::string sc(buf, res.ptr);
+  i64 neg = (sc[0] == '-') ? 1 : 0
+  std::string body = (neg == 1) ? sc.substr(1) : sc;
+  i64 epos = static_cast<i64>(body.find('e'))
+  std::string dg = body.substr(0, epos);
+  std::erase(dg, '.');
+  i64 ex = static_cast<i64>(std::stoll(body.substr(epos + 1)))
+  i64 nd = static_cast<i64>(dg.size())
+  std::string out;
+  if ex >= -4 and ex < 16:
+    if ex >= 0:
+      i64 ip = ex + 1
+      if nd <= ip:
+        out = dg + std::string(ip - nd, '0') + ".0";
+      else:
+        out = dg.substr(0, ip) + "." + dg.substr(ip);
+      end
+    else:
+      out = "0." + std::string(-ex - 1, '0') + dg;
+    end
+  else:
+    out = dg.substr(0, 1);
+    if nd > 1:
+      out += "." + dg.substr(1);
+    end
+    out += (ex < 0) ? "e-" : "e+";
+    i64 ae = (ex < 0) ? -ex : ex
+    if ae < 10:
+      out += "0";
+    end
+    out += std::to_string(ae);
+  end
+  if neg == 1:
+    return "-" + out
+  end
+  return out
+end
+
+func(qrepr_str(strings s)) -> strings:
+  char q = '\'';
+  if s.find('\'') != std::string::npos and s.find('"') == std::string::npos:
+    q = '"';
+  end
+  std::string out(1, q);
+  for (auto ch : s):
+    if ch == '\\':
+      out += "\\\\";
+    elseif ch == '\n':
+      out += "\\n";
+    elseif ch == q:
+      out += "\\";
+      out += ch;
+    else:
+      out += ch;
+    end
+  end
+  out += q;
+  return out
+end
+
+func(to_str(Ctx& c, i64 v, i64 repr)) -> strings:
+  i64 t = tag_of(v)
+  if t == T_INT:
+    return std::to_string(v)
+  elseif t == T_STR:
+    if repr == 1:
+      return qrepr_str(c.strs[v - STRBASE])
+    end
+    return c.strs[v - STRBASE]
+  elseif t == T_FLT:
+    return fmt_float(c.floats[v - FLTBASE])
+  elseif t == T_BOOL:
+    return (v == BOOLBASE) ? "False" : "True"
+  elseif t == T_NONE:
+    return "None"
+  elseif t == T_LST or t == T_TUP:
+    std::string out = (t == T_LST) ? "[" : "(";
+    i64 n = static_cast<i64>(c.lists[v % STRBASE].size())
+    range(i, 0, n):
+      if i > 0:
+        out += ", ";
+      end
+      out += to_str(c, c.lists[v % STRBASE][i], 1);
+    end
+    if t == T_TUP and n == 1:
+      out += ",";
+    end
+    out += (t == T_LST) ? "]" : ")";
+    return out
+  elseif t == T_DCT:
+    std::string out = "{";
+    i64 n = static_cast<i64>(c.dicts[v % STRBASE].keys.size())
+    range(i, 0, n):
+      if i > 0:
+        out += ", ";
+      end
+      out += to_str(c, c.dicts[v % STRBASE].keys[i], 1) + ": " + to_str(c, c.dicts[v % STRBASE].vals[i], 1);
+    end
+    out += "}";
+    return out
+  elseif t == T_FN:
+    return "<function>"
+  elseif t == T_CLS:
+    return "<class '" + c.classes[v - CLSBASE].name + "'>"
+  elseif t == T_INS:
+    i64 ci = c.insts[v - INSBASE].cls
+    if is_exc_cls(c, ci) == 1:
+      auto mit = c.insts[v - INSBASE].attrs.find("msg");
+      std::string ms = "";
+      if mit != c.insts[v - INSBASE].attrs.end():
+        ms = to_str(c, mit->second, 0);
+      end
+      if repr == 1:
+        return c.classes[ci].name + "(" + qrepr_str(ms) + ")"
+      end
+      return ms
+    end
+    return "<" + c.classes[ci].name + " object>"
+  end
+  return "<native>"
+end
+
+func(qeq(Ctx& c, i64 a, i64 b)) -> i64:
+  if a == b:
+    return 1
+  end
+  i64 ta = tag_of(a)
+  i64 tb = tag_of(b)
+  if is_num(a) == 1 and is_num(b) == 1:
+    if ta == T_INT and tb == T_INT:
+      return 0
+    end
+    double qx = as_dbl(c, a)
+    double qy = as_dbl(c, b)
+    return (qx < qy || qx > qy || std::isnan(qx) || std::isnan(qy)) ? 0 : 1
+  end
+  if is_seq(a) == 1 and ta == tb:
+    i64 n = static_cast<i64>(c.lists[a % STRBASE].size())
+    if n != static_cast<i64>(c.lists[b % STRBASE].size()):
+      return 0
+    end
+    range(i, 0, n):
+      if qeq(c, c.lists[a % STRBASE][i], c.lists[b % STRBASE][i]) == 0:
+        return 0
+      end
+    end
+    return 1
+  end
+  return 0
+end
+
+\\ -1, 0, 1; 2 = tidak terurut / error
+func(qcmp(Ctx& c, i64 a, i64 b)) -> i64:
+  if is_num(a) == 1 and is_num(b) == 1:
+    if tag_of(a) == T_INT and tag_of(b) == T_INT:
+      return (a < b) ? -1 : ((a > b) ? 1 : 0)
+    end
+    double x = as_dbl(c, a)
+    double y = as_dbl(c, b)
+    return (x < y) ? -1 : ((x > y) ? 1 : ((std::isnan(x) || std::isnan(y)) ? 2 : 0))
+  end
+  if tag_of(a) == T_STR and tag_of(b) == T_STR:
+    int r = c.strs[a - STRBASE].compare(c.strs[b - STRBASE]);
+    return (r < 0) ? -1 : ((r > 0) ? 1 : 0)
+  end
+  if is_seq(a) == 1 and tag_of(a) == tag_of(b):
+    i64 na = static_cast<i64>(c.lists[a % STRBASE].size())
+    i64 nb = static_cast<i64>(c.lists[b % STRBASE].size())
+    i64 nm = (na < nb) ? na : nb
+    range(i, 0, nm):
+      i64 r = qcmp(c, c.lists[a % STRBASE][i], c.lists[b % STRBASE][i])
+      if r != 0:
+        return r
+      end
+    end
+    return (na < nb) ? -1 : ((na > nb) ? 1 : 0)
+  end
+  throw_err(c, "TypeError", "operasi banding tidak didukung untuk tipe ini")
+  return 2
+end
+
+func(do_compare(Ctx& c, i64 k, i64 a, i64 b)) -> i64:
+  if k == 2:
+    return mkbool(qeq(c, a, b))
+  end
+  if k == 3:
+    return mkbool(1 - qeq(c, a, b))
+  end
+  i64 r = qcmp(c, a, b)
+  if r == 2:
+    return mkbool(0)
+  end
+  if k == 0:
+    return mkbool((r < 0) ? 1 : 0)
+  elseif k == 1:
+    return mkbool((r <= 0) ? 1 : 0)
+  elseif k == 4:
+    return mkbool((r > 0) ? 1 : 0)
+  end
+  return mkbool((r >= 0) ? 1 : 0)
+end
+
+func(truthy(Ctx& c, i64 v)) -> i64:
+  i64 t = tag_of(v)
+  if t == T_INT:
+    return (v != 0) ? 1 : 0
+  elseif t == T_BOOL:
+    return v - BOOLBASE
+  elseif t == T_NONE:
+    return 0
+  elseif t == T_STR:
+    return c.strs[v - STRBASE].empty() ? 0 : 1
+  elseif t == T_FLT:
+    return (std::fabs(c.floats[v - FLTBASE]) > 0.0) ? 1 : 0
+  elseif t == T_LST or t == T_TUP:
+    return c.lists[v % STRBASE].empty() ? 0 : 1
+  elseif t == T_DCT:
+    return c.dicts[v % STRBASE].keys.empty() ? 0 : 1
+  end
+  return 1
+end
+
+func(ichk(Ctx& c, i64 r, i64 ov)) -> i64:
+  if ov == 1 or r >= STRBASE or r <= -STRBASE:
+    return throw_err(c, "OverflowError", "bilangan bulat di luar jangkauan (batas +-2^52)")
+  end
+  return r
+end
+
+func(binop(Ctx& c, i64 k, i64 l, i64 r)) -> i64:
+  i64 tl = tag_of(l)
+  i64 tr = tag_of(r)
+  if k == NB_ADD and tl == T_STR and tr == T_STR:
+    return newstr(c, c.strs[l - STRBASE] + c.strs[r - STRBASE])
+  end
+  if k == NB_ADD and is_seq(l) == 1 and tl == tr:
+    i64 nl = new_seq(c, tl)
+    std::vector<i64> tmp = c.lists[l % STRBASE];
+    tmp.insert(tmp.end(), c.lists[r % STRBASE].begin(), c.lists[r % STRBASE].end());
+    c.lists[nl % STRBASE] = tmp;
+    return nl
+  end
+  if k == NB_MULTIPLY and (tr == T_INT or tr == T_BOOL) and (tl == T_STR or is_seq(l) == 1):
+    i64 times = (tr == T_BOOL) ? r - BOOLBASE : r
+    if tl == T_STR:
+      std::string out;
+      range(i, 0, times):
+        out += c.strs[l - STRBASE];
+      end
+      return newstr(c, out)
+    end
+    i64 nl2 = new_seq(c, tl)
+    std::vector<i64> tmp2;
+    range(j, 0, times):
+      tmp2.insert(tmp2.end(), c.lists[l % STRBASE].begin(), c.lists[l % STRBASE].end());
+    end
+    c.lists[nl2 % STRBASE] = tmp2;
+    return nl2
+  end
+  if is_num(l) == 0 or is_num(r) == 0:
+    return throw_err(c, "TypeError", "tipe operand tidak didukung untuk operasi ini")
+  end
+  if tl != T_FLT and tr != T_FLT and k != NB_TRUE_DIVIDE:
+    i64 il = (tl == T_BOOL) ? l - BOOLBASE : l
+    i64 ir = (tr == T_BOOL) ? r - BOOLBASE : r
+    i64 rs = 0
+    if k == NB_ADD:
+      i64 ov1 = __builtin_add_overflow(il, ir, &rs) ? 1 : 0
+      return ichk(c, rs, ov1)
+    elseif k == NB_SUBTRACT:
+      i64 ov2 = __builtin_sub_overflow(il, ir, &rs) ? 1 : 0
+      return ichk(c, rs, ov2)
+    elseif k == NB_MULTIPLY:
+      i64 ov3 = __builtin_mul_overflow(il, ir, &rs) ? 1 : 0
+      return ichk(c, rs, ov3)
+    elseif k == NB_FLOOR_DIVIDE:
+      if ir == 0:
+        return throw_err(c, "ZeroDivisionError", "integer division or modulo by zero")
+      end
+      i64 q = il / ir
+      if il % ir != 0 and ((il < 0) != (ir < 0)):
+        q = q - 1
+      end
+      return q
+    elseif k == NB_REMAINDER:
+      if ir == 0:
+        return throw_err(c, "ZeroDivisionError", "integer division or modulo by zero")
+      end
+      i64 m = il % ir
+      if m != 0 and ((m < 0) != (ir < 0)):
+        m = m + ir
+      end
+      return m
+    end
+    if ir >= 0:
+      i64 res = 1
+      range(e, 0, ir):
+        i64 ov4 = __builtin_mul_overflow(res, il, &res) ? 1 : 0
+        if ov4 == 1 or res >= STRBASE or res <= -STRBASE:
+          return ichk(c, 0, 1)
+        end
+      end
+      return res
+    end
+    return newfloat(c, std::pow(static_cast<double>(il), static_cast<double>(ir)))
+  end
+  double x = as_dbl(c, l)
+  double y = as_dbl(c, r)
+  if k == NB_ADD:
+    return newfloat(c, x + y)
+  elseif k == NB_SUBTRACT:
+    return newfloat(c, x - y)
+  elseif k == NB_MULTIPLY:
+    return newfloat(c, x * y)
+  elseif k == NB_POWER:
+    return newfloat(c, std::pow(x, y))
+  end
+  if std::fabs(y) <= 0.0:
+    return throw_err(c, "ZeroDivisionError", (k == NB_TRUE_DIVIDE) ? "division by zero" : "float modulo or division by zero")
+  end
+  if k == NB_TRUE_DIVIDE:
+    return newfloat(c, x / y)
+  elseif k == NB_FLOOR_DIVIDE:
+    return newfloat(c, std::floor(x / y))
+  end
+  double mm = std::fmod(x, y)
+  if std::fabs(mm) > 0.0 and ((mm < 0.0) != (y < 0.0)):
+    mm = mm + y
+  end
+  return newfloat(c, mm)
+end
+
+func(negate(Ctx& c, i64 v)) -> i64:
+  i64 t = tag_of(v)
+  if t == T_FLT:
+    return newfloat(c, -c.floats[v - FLTBASE])
+  elseif t == T_INT:
+    return -v
+  elseif t == T_BOOL:
+    return -(v - BOOLBASE)
+  end
+  return throw_err(c, "TypeError", "tipe operand tidak didukung untuk unary -")
+end
+
+func(dict_find(Dict& d, i64 k)) -> i64:
+  auto it = d.idx.find(k);
+  if it == d.idx.end():
+    return -1
+  end
+  return it->second
+end
+
+func(dict_set(Dict& d, i64 k, i64 v)) -> i64:
+  i64 p = dict_find(d, k)
+  if p >= 0:
+    d.vals[p] = v;
+  else:
+    d.idx[k] = static_cast<i64>(d.keys.size());
+    d.keys.push_back(k);
+    d.vals.push_back(v);
+  end
+  return 0
+end
+
+func(qlen(Ctx& c, i64 v)) -> i64:
+  i64 t = tag_of(v)
+  if t == T_LST or t == T_TUP:
+    return static_cast<i64>(c.lists[v % STRBASE].size())
+  elseif t == T_STR:
+    return static_cast<i64>(c.strs[v - STRBASE].size())
+  elseif t == T_DCT:
+    return static_cast<i64>(c.dicts[v % STRBASE].keys.size())
+  end
+  return throw_err(c, "TypeError", "objek tidak punya len()")
+end
+
+func(qsubscr(Ctx& c, i64 o, i64 k)) -> i64:
+  i64 t = tag_of(o)
+  if t == T_DCT:
+    i64 p = dict_find(c.dicts[o % STRBASE], k)
+    if p < 0:
+      return throw_err(c, "KeyError", to_str(c, k, 1))
+    end
+    return c.dicts[o % STRBASE].vals[p]
+  end
+  if t != T_LST and t != T_TUP and t != T_STR:
+    return throw_err(c, "TypeError", "objek tidak bisa di-indeks")
+  end
+  if tag_of(k) != T_INT:
+    return throw_err(c, "TypeError", "indeks harus bilangan bulat")
+  end
+  i64 n = qlen(c, o)
+  i64 i = (k < 0) ? k + n : k
+  if i < 0 or i >= n:
+    return throw_err(c, "IndexError", (t == T_STR) ? "string index out of range" : "list index out of range")
+  end
+  if t == T_STR:
+    return newstr(c, std::string(1, c.strs[o - STRBASE][i]))
+  end
+  return c.lists[o % STRBASE][i]
+end
+
+func(qstore(Ctx& c, i64 o, i64 k, i64 v)) -> i64:
+  i64 t = tag_of(o)
+  if t == T_DCT:
+    dict_set(c.dicts[o % STRBASE], k, v)
+    return 0
+  end
+  if t != T_LST:
+    return throw_err(c, "TypeError", "objek tidak mendukung penugasan item")
+  end
+  if tag_of(k) != T_INT:
+    return throw_err(c, "TypeError", "indeks harus bilangan bulat")
+  end
+  i64 n = qlen(c, o)
+  i64 i = (k < 0) ? k + n : k
+  if i < 0 or i >= n:
+    return throw_err(c, "IndexError", "list assignment index out of range")
+  end
+  c.lists[o % STRBASE][i] = v;
+  return 0
+end
+
+func(qslice(Ctx& c, i64 o, i64 a, i64 b)) -> i64:
+  i64 t = tag_of(o)
+  if t != T_LST and t != T_TUP and t != T_STR:
+    return throw_err(c, "TypeError", "objek tidak bisa di-slice")
+  end
+  i64 n = qlen(c, o)
+  i64 lo = 0
+  i64 hi = n
+  if a != NONEV:
+    lo = (a < 0) ? a + n : a
+  end
+  if b != NONEV:
+    hi = (b < 0) ? b + n : b
+  end
+  if lo < 0:
+    lo = 0
+  end
+  if hi > n:
+    hi = n
+  end
+  if hi < lo:
+    hi = lo
+  end
+  if t == T_STR:
+    return newstr(c, c.strs[o - STRBASE].substr(lo, hi - lo))
+  end
+  i64 nl = new_seq(c, t)
+  std::vector<i64> tmp(c.lists[o % STRBASE].begin() + lo, c.lists[o % STRBASE].begin() + hi);
+  c.lists[nl % STRBASE] = tmp;
+  return nl
+end
+
+func(qdel(Ctx& c, i64 o, i64 k)) -> i64:
+  i64 t = tag_of(o)
+  if t == T_DCT:
+    i64 p = dict_find(c.dicts[o % STRBASE], k)
+    if p < 0:
+      return throw_err(c, "KeyError", to_str(c, k, 1))
+    end
+    Dict nd;
+    range(i, 0, static_cast<i64>(c.dicts[o % STRBASE].keys.size())):
+      if i != p:
+        dict_set(nd, c.dicts[o % STRBASE].keys[i], c.dicts[o % STRBASE].vals[i])
+      end
+    end
+    c.dicts[o % STRBASE] = nd;
+    return 0
+  end
+  if t == T_LST:
+    i64 n = qlen(c, o)
+    i64 j = (k < 0) ? k + n : k
+    if tag_of(k) != T_INT or j < 0 or j >= n:
+      return throw_err(c, "IndexError", "list assignment index out of range")
+    end
+    c.lists[o % STRBASE].erase(c.lists[o % STRBASE].begin() + j);
+    return 0
+  end
+  return throw_err(c, "TypeError", "objek tidak mendukung del item")
+end
+
+func(qiter(Ctx& c, i64 v)) -> i64:
+  i64 t = tag_of(v)
+  if t == T_LST or t == T_TUP:
+    return v
+  end
+  i64 nl = new_seq(c, T_LST)
+  std::vector<i64> tmp;
+  if t == T_STR:
+    std::string s = c.strs[v - STRBASE];
+    for (auto ch : s):
+      tmp.push_back(newstr(c, std::string(1, ch)));
+    end
+  elseif t == T_DCT:
+    tmp = c.dicts[v % STRBASE].keys;
+  else:
+    return throw_err(c, "TypeError", "objek tidak bisa diiterasi")
+  end
+  c.lists[nl % STRBASE] = tmp;
+  return nl
+end
+
+func(qin(Ctx& c, i64 item, i64 box)) -> i64:
+  i64 t = tag_of(box)
+  if t == T_LST or t == T_TUP:
+    range(i, 0, static_cast<i64>(c.lists[box % STRBASE].size())):
+      if qeq(c, c.lists[box % STRBASE][i], item) == 1:
+        return 1
+      end
+    end
+    return 0
+  elseif t == T_DCT:
+    return (dict_find(c.dicts[box % STRBASE], item) >= 0) ? 1 : 0
+  elseif t == T_STR and tag_of(item) == T_STR:
+    return (c.strs[box - STRBASE].find(c.strs[item - STRBASE]) != std::string::npos) ? 1 : 0
+  end
+  throw_err(c, "TypeError", "operator 'in' tidak didukung untuk tipe ini")
+  return 0
+end
+
+func(format_value(Ctx& c, i64 v, strings spec)) -> strings:
+  if spec.empty():
+    return to_str(c, v, 0)
+  end
+  i64 n = static_cast<i64>(spec.size())
+  i64 i = 0
+  char fill = ' ';
+  char align = 0;
+  if n >= 2 and (spec[1] == '<' or spec[1] == '>' or spec[1] == '^'):
+    fill = spec[0];
+    align = spec[1];
+    i = 2
+  elseif n >= 1 and (spec[0] == '<' or spec[0] == '>' or spec[0] == '^'):
+    align = spec[0];
+    i = 1
+  end
+  if i < n and spec[i] == '0' and align == 0:
+    fill = '0';
+    align = '>';
+    i = i + 1
+  end
+  i64 width = 0
+  while i < n and spec[i] >= '0' and spec[i] <= '9':
+    width = width * 10 + (spec[i] - '0')
+    i = i + 1
+  end
+  i64 prec = -1
+  if i < n and spec[i] == '.':
+    i = i + 1
+    prec = 0
+    while i < n and spec[i] >= '0' and spec[i] <= '9':
+      prec = prec * 10 + (spec[i] - '0')
+      i = i + 1
+    end
+  end
+  char ty = (i < n) ? spec[i] : 0;
+  std::string body;
+  i64 isn = is_num(v)
+  if ty == 'f' and isn == 1:
+    char buf[512];
+    std::snprintf(buf, 512, "%.*f", static_cast<int>((prec < 0) ? 6 : prec), as_dbl(c, v));
+    body = buf;
+  elseif ty == 'd' and tag_of(v) == T_INT:
+    body = std::to_string(v);
+  elseif ty == 'x' and tag_of(v) == T_INT:
+    char buf2[64];
+    std::snprintf(buf2, 64, "%llx", static_cast<unsigned long long>(v));
+    body = buf2;
+  else:
+    body = to_str(c, v, 0);
+    if tag_of(v) == T_STR and prec >= 0 and static_cast<i64>(body.size()) > prec:
+      body = body.substr(0, prec);
+    end
+  end
+  i64 len = static_cast<i64>(body.size())
+  if width > len:
+    i64 pad = width - len
+    if align == 0:
+      align = (isn == 1) ? '>' : '<';
+    end
+    if align == '<':
+      body = body + std::string(pad, fill);
+    elseif align == '>':
+      body = std::string(pad, fill) + body;
+    else:
+      i64 half = pad / 2
+      body = std::string(half, fill) + body + std::string(pad - half, fill);
+    end
+  end
+  return body
+end
+
+func(builtin_id(strings n)) -> i64:
+  when n:
+    is "len":
+      return 0
+    is "str":
+      return 1
+    is "int":
+      return 2
+    is "float":
+      return 3
+    is "bool":
+      return 4
+    is "abs":
+      return 5
+    is "min":
+      return 6
+    is "max":
+      return 7
+    is "sum":
+      return 8
+    is "range":
+      return 9
+    is "list":
+      return 10
+    is "repr":
+      return 12
+    is "chr":
+      return 13
+    is "ord":
+      return 14
+    is "round":
+      return 15
+    is "tuple":
+      return 16
+    is "time_time":
+      return 28
+    is "time_time_ms":
+      return 29
+    is "time_time_ns":
+      return 30
+    is "time_perf_counter":
+      return 31
+    is "time_perf_counter_ns":
+      return 32
+    is "time_monotonic":
+      return 33
+    is "time_monotonic_ns":
+      return 34
+    is "time_process_time":
+      return 35
+    is "time_process_time_ns":
+      return 36
+    is "time_sleep":
+      return 37
+    is "time_perf_counter_ms":
+      return 38
+    is "math_sqrt":
+      return 17
+    is "math_exp":
+      return 18
+    is "math_log":
+      return 19
+    is "math_sin":
+      return 20
+    is "math_cos":
+      return 21
+    is "math_tan":
+      return 22
+    is "math_tanh":
+      return 23
+    is "math_floor":
+      return 24
+    is "math_ceil":
+      return 25
+    is "math_pow":
+      return 26
+    is "math_fabs":
+      return 27
+    else:
+      return -1
+  end
+end
+
+\\ modul time bawaan. Nanodetik relatif terhadap awal program (g_t0) agar muat di int +-2^52.
+func(call_time(Ctx& c, i64 id, std::vector<i64>& a)) -> i64:
+  i64 n = static_cast<i64>(a.size())
+  if id == 37:
+    if n != 1 or is_num(a[0]) == 0:
+      return throw_err(c, "TypeError", "sleep() butuh satu angka (detik)")
+    end
+    double sec = as_dbl(c, a[0])
+    if sec < 0.0:
+      return throw_err(c, "ValueError", "sleep length must be non-negative")
+    end
+    std::this_thread::sleep_for(std::chrono::duration<double>(sec));
+    return NONEV
+  end
+  if n != 0:
+    return throw_err(c, "TypeError", "fungsi time ini tidak menerima argumen")
+  end
+  auto rel = std::chrono::steady_clock::now() - g_t0;
+  if id == 28:
+    return newfloat(c, std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count())
+  elseif id == 29:
+    return static_cast<i64>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count())
+  elseif id == 30:
+    return throw_err(c, "OverflowError", "time_ns() sejak epoch melebihi batas int Qython (2^52); pakai perf_counter_ns() untuk durasi")
+  elseif id == 31 or id == 33:
+    return newfloat(c, std::chrono::duration<double>(rel).count())
+  elseif id == 32 or id == 34:
+    return static_cast<i64>(std::chrono::duration_cast<std::chrono::nanoseconds>(rel).count())
+  elseif id == 38:
+    double rel_ms = std::chrono::duration<double, std::milli>(rel).count();
+    return newfloat(c, rel_ms)
+  end
+  struct timespec ts;
+  clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &ts);
+  if id == 35:
+    return newfloat(c, static_cast<double>(ts.tv_sec) + static_cast<double>(ts.tv_nsec) / 1000000000.0)
+  end
+  return static_cast<i64>(ts.tv_sec) * 1000000000 + static_cast<i64>(ts.tv_nsec)
+end
+
+func(call_builtin(Ctx& c, i64 id, std::vector<i64>& a)) -> i64:
+  if id >= 28 and id <= 38:
+    return call_time(c, id, a)
+  end
+  i64 n = static_cast<i64>(a.size())
+  if id != 9 and id != 6 and id != 7 and id != 15 and id != 19 and id != 26 and n != 1:
+    return throw_err(c, "TypeError", "jumlah argumen builtin tidak cocok")
+  end
+  if id == 0:
+    return qlen(c, a[0])
+  elseif id == 1:
+    return newstr(c, to_str(c, a[0], 0))
+  elseif id == 12:
+    return newstr(c, to_str(c, a[0], 1))
+  elseif id == 4:
+    return mkbool(truthy(c, a[0]))
+  elseif id == 2:
+    i64 t = tag_of(a[0])
+    if t == T_INT:
+      return a[0]
+    elseif t == T_BOOL:
+      return a[0] - BOOLBASE
+    elseif t == T_FLT:
+      return static_cast<i64>(c.floats[a[0] - FLTBASE])
+    elseif t == T_STR:
+      std::string s = c.strs[a[0] - STRBASE];
+      char* ep = nullptr;
+      long long val = std::strtoll(s.c_str(), &ep, 10);
+      if ep == s.c_str() or *ep != 0:
+        return throw_err(c, "ValueError", "invalid literal for int() with base 10: " + qrepr_str(s))
+      end
+      return static_cast<i64>(val)
+    end
+    return throw_err(c, "TypeError", "int() tidak mendukung tipe ini")
+  elseif id == 3:
+    i64 t2 = tag_of(a[0])
+    if t2 == T_STR:
+      std::string s2 = c.strs[a[0] - STRBASE];
+      char* ep2 = nullptr;
+      double dv = std::strtod(s2.c_str(), &ep2);
+      if ep2 == s2.c_str() or *ep2 != 0:
+        return throw_err(c, "ValueError", "could not convert string to float: " + qrepr_str(s2))
+      end
+      return newfloat(c, dv)
+    elseif is_num(a[0]) == 1:
+      return newfloat(c, as_dbl(c, a[0]))
+    end
+    return throw_err(c, "TypeError", "float() tidak mendukung tipe ini")
+  elseif id == 5:
+    if tag_of(a[0]) == T_FLT:
+      return newfloat(c, std::fabs(c.floats[a[0] - FLTBASE]))
+    end
+    if is_num(a[0]) == 0:
+      return throw_err(c, "TypeError", "abs() butuh angka")
+    end
+    i64 iv = (tag_of(a[0]) == T_BOOL) ? a[0] - BOOLBASE : a[0]
+    return (iv < 0) ? -iv : iv
+  elseif id == 6 or id == 7:
+    std::vector<i64> cand;
+    if n == 1:
+      i64 it = qiter(c, a[0])
+      if c.err != 0:
+        return NONEV
+      end
+      cand = c.lists[it % STRBASE];
+    else:
+      cand = a;
+    end
+    if cand.empty():
+      return throw_err(c, "ValueError", "min()/max() dari urutan kosong")
+    end
+    i64 best = cand[0]
+    range(i, 1, static_cast<i64>(cand.size())):
+      i64 r = qcmp(c, cand[i], best)
+      if (id == 6 and r < 0) or (id == 7 and r > 0 and r != 2):
+        best = cand[i]
+      end
+    end
+    return best
+  elseif id == 8:
+    i64 it2 = qiter(c, a[0])
+    if c.err != 0:
+      return NONEV
+    end
+    std::vector<i64> src = c.lists[it2 % STRBASE];
+    i64 acc = 0
+    range(j, 0, static_cast<i64>(src.size())):
+      acc = binop(c, NB_ADD, acc, src[j])
+    end
+    return acc
+  elseif id == 9:
+    i64 lo = 0
+    i64 hi = 0
+    i64 st = 1
+    if n == 1:
+      hi = a[0]
+    elseif n == 2:
+      lo = a[0]
+      hi = a[1]
+    elseif n == 3:
+      lo = a[0]
+      hi = a[1]
+      st = a[2]
+    else:
+      return throw_err(c, "TypeError", "range() butuh 1-3 argumen")
+    end
+    if tag_of(lo) != T_INT or tag_of(hi) != T_INT or tag_of(st) != T_INT or st == 0:
+      return throw_err(c, "TypeError", "range() butuh bilangan bulat dan step bukan 0")
+    end
+    i64 rl = new_seq(c, T_LST)
+    std::vector<i64> tmp;
+    i64 x = lo
+    while (st > 0 and x < hi) or (st < 0 and x > hi):
+      tmp.push_back(x);
+      x = x + st
+    end
+    c.lists[rl % STRBASE] = tmp;
+    return rl
+  elseif id == 10 or id == 16:
+    i64 it3 = qiter(c, a[0])
+    if c.err != 0:
+      return NONEV
+    end
+    i64 nl = new_seq(c, (id == 10) ? T_LST : T_TUP)
+    std::vector<i64> cp = c.lists[it3 % STRBASE];
+    c.lists[nl % STRBASE] = cp;
+    return nl
+  elseif id == 11:
+    i64 it4 = qiter(c, a[0])
+    if c.err != 0:
+      return NONEV
+    end
+    i64 nl2 = new_seq(c, T_LST)
+    std::vector<i64> cp2 = c.lists[it4 % STRBASE];
+    std::sort(cp2.begin(), cp2.end(), [&](i64 p, i64 q) { return qcmp(c, p, q) < 0; });
+    c.lists[nl2 % STRBASE] = cp2;
+    return nl2
+  elseif id >= 17 and id <= 27:
+    if is_num(a[0]) == 0 or (id == 26 and (n != 2 or is_num(a[1]) == 0)):
+      return throw_err(c, "TypeError", "argumen math harus angka")
+    end
+    double mx = as_dbl(c, a[0])
+    if id == 17:
+      if mx < 0.0:
+        return throw_err(c, "ValueError", "math domain error")
+      end
+      return newfloat(c, std::sqrt(mx))
+    elseif id == 18:
+      return newfloat(c, std::exp(mx))
+    elseif id == 19:
+      if mx <= 0.0:
+        return throw_err(c, "ValueError", "math domain error")
+      end
+      if n == 2:
+        return newfloat(c, std::log(mx) / std::log(as_dbl(c, a[1])))
+      end
+      return newfloat(c, std::log(mx))
+    elseif id == 20:
+      return newfloat(c, std::sin(mx))
+    elseif id == 21:
+      return newfloat(c, std::cos(mx))
+    elseif id == 22:
+      return newfloat(c, std::tan(mx))
+    elseif id == 23:
+      return newfloat(c, std::tanh(mx))
+    elseif id == 24:
+      return static_cast<i64>(std::floor(mx))
+    elseif id == 25:
+      return static_cast<i64>(std::ceil(mx))
+    elseif id == 26:
+      return newfloat(c, std::pow(mx, as_dbl(c, a[1])))
+    end
+    return newfloat(c, std::fabs(mx))
+  elseif id == 13:
+    return newstr(c, std::string(1, static_cast<char>(a[0])))
+  elseif id == 14:
+    if tag_of(a[0]) != T_STR or c.strs[a[0] - STRBASE].size() != 1:
+      return throw_err(c, "TypeError", "ord() butuh string satu karakter")
+    end
+    return static_cast<i64>(static_cast<unsigned char>(c.strs[a[0] - STRBASE][0]))
+  end
+  if is_num(a[0]) == 0:
+    return throw_err(c, "TypeError", "round() butuh angka")
+  end
+  if n == 1:
+    if tag_of(a[0]) == T_INT:
+      return a[0]
+    end
+    return static_cast<i64>(std::nearbyint(as_dbl(c, a[0])))
+  end
+  double mul = std::pow(10.0, static_cast<double>(a[1]))
+  return newfloat(c, std::nearbyint(as_dbl(c, a[0]) * mul) / mul)
+end
+
+func(call_method(Ctx& c, i64 o, strings name, std::vector<i64>& a)) -> i64:
+  i64 t = tag_of(o)
+  i64 n = static_cast<i64>(a.size())
+  if t == T_STR:
+    std::string s = c.strs[o - STRBASE];
+    if name == "upper":
+      std::transform(s.begin(), s.end(), s.begin(), [](unsigned char ch) { return std::toupper(ch); });
+      return newstr(c, s)
+    elseif name == "lower":
+      std::transform(s.begin(), s.end(), s.begin(), [](unsigned char ch) { return std::tolower(ch); });
+      return newstr(c, s)
+    elseif name == "strip":
+      size_t b = s.find_first_not_of(" \t\n\r");
+      size_t e = s.find_last_not_of(" \t\n\r");
+      if b == std::string::npos:
+        return newstr(c, "")
+      end
+      return newstr(c, s.substr(b, e - b + 1))
+    elseif name == "split":
+      i64 rl = new_seq(c, T_LST)
+      std::vector<i64> parts;
+      if n == 0:
+        std::stringstream ss(s);
+        std::string w;
+        while ss >> w:
+          parts.push_back(newstr(c, w));
+        end
+      else:
+        std::string sep = c.strs[a[0] - STRBASE];
+        size_t pos = 0;
+        size_t f = s.find(sep, pos);
+        while f != std::string::npos and !sep.empty():
+          parts.push_back(newstr(c, s.substr(pos, f - pos)));
+          pos = f + sep.size();
+          f = s.find(sep, pos);
+        end
+        parts.push_back(newstr(c, s.substr(pos)));
+      end
+      c.lists[rl % STRBASE] = parts;
+      return rl
+    elseif name == "join":
+      i64 it = qiter(c, a[0])
+      if c.err != 0:
+        return NONEV
+      end
+      std::string out;
+      range(i, 0, static_cast<i64>(c.lists[it % STRBASE].size())):
+        i64 el = c.lists[it % STRBASE][i]
+        if tag_of(el) != T_STR:
+          return throw_err(c, "TypeError", "join() butuh elemen string")
+        end
+        if i > 0:
+          out += s;
+        end
+        out += c.strs[el - STRBASE];
+      end
+      return newstr(c, out)
+    elseif name == "replace" and n == 2:
+      std::string from = c.strs[a[0] - STRBASE];
+      std::string to = c.strs[a[1] - STRBASE];
+      std::string out2;
+      size_t pos2 = 0;
+      size_t f2 = from.empty() ? std::string::npos : s.find(from, pos2);
+      while f2 != std::string::npos:
+        out2 += s.substr(pos2, f2 - pos2) + to;
+        pos2 = f2 + from.size();
+        f2 = s.find(from, pos2);
+      end
+      out2 += s.substr(pos2);
+      return newstr(c, out2)
+    elseif name == "startswith" and n == 1:
+      std::string p = c.strs[a[0] - STRBASE];
+      return mkbool((s.rfind(p, 0) == 0) ? 1 : 0)
+    elseif name == "endswith" and n == 1:
+      std::string p2 = c.strs[a[0] - STRBASE];
+      return mkbool((s.size() >= p2.size() and s.compare(s.size() - p2.size(), p2.size(), p2) == 0) ? 1 : 0)
+    elseif name == "find" and n == 1:
+      size_t f3 = s.find(c.strs[a[0] - STRBASE]);
+      return (f3 == std::string::npos) ? -1 : static_cast<i64>(f3)
+    end
+  elseif t == T_LST:
+    if name == "append" and n == 1:
+      c.lists[o % STRBASE].push_back(a[0]);
+      return NONEV
+    elseif name == "pop":
+      i64 len = static_cast<i64>(c.lists[o % STRBASE].size())
+      i64 idx = (n == 1) ? a[0] : len - 1
+      if idx < 0:
+        idx = idx + len
+      end
+      if len == 0 or idx < 0 or idx >= len:
+        return throw_err(c, "IndexError", "pop index out of range")
+      end
+      i64 v = c.lists[o % STRBASE][idx]
+      c.lists[o % STRBASE].erase(c.lists[o % STRBASE].begin() + idx);
+      return v
+    elseif name == "extend" and n == 1:
+      i64 it2 = qiter(c, a[0])
+      if c.err != 0:
+        return NONEV
+      end
+      std::vector<i64> add = c.lists[it2 % STRBASE];
+      c.lists[o % STRBASE].insert(c.lists[o % STRBASE].end(), add.begin(), add.end());
+      return NONEV
+    elseif name == "insert" and n == 2:
+      i64 len2 = static_cast<i64>(c.lists[o % STRBASE].size())
+      i64 at2 = a[0]
+      if at2 < 0:
+        at2 = at2 + len2
+      end
+      if at2 < 0:
+        at2 = 0
+      end
+      if at2 > len2:
+        at2 = len2
+      end
+      c.lists[o % STRBASE].insert(c.lists[o % STRBASE].begin() + at2, a[1]);
+      return NONEV
+    elseif name == "index" and n == 1:
+      range(i2, 0, static_cast<i64>(c.lists[o % STRBASE].size())):
+        if qeq(c, c.lists[o % STRBASE][i2], a[0]) == 1:
+          return i2
+        end
+      end
+      return throw_err(c, "ValueError", "nilai tidak ada di list")
+    elseif name == "count" and n == 1:
+      i64 cnt = 0
+      range(i3, 0, static_cast<i64>(c.lists[o % STRBASE].size())):
+        if qeq(c, c.lists[o % STRBASE][i3], a[0]) == 1:
+          cnt = cnt + 1
+        end
+      end
+      return cnt
+    elseif name == "sort":
+      std::sort(c.lists[o % STRBASE].begin(), c.lists[o % STRBASE].end(), [&](i64 p, i64 q) { return qcmp(c, p, q) < 0; });
+      return NONEV
+    elseif name == "reverse":
+      std::reverse(c.lists[o % STRBASE].begin(), c.lists[o % STRBASE].end());
+      return NONEV
+    end
+  elseif t == T_DCT:
+    if name == "get" and (n == 1 or n == 2):
+      i64 p = dict_find(c.dicts[o % STRBASE], a[0])
+      if p >= 0:
+        return c.dicts[o % STRBASE].vals[p]
+      end
+      return (n == 2) ? a[1] : NONEV
+    elseif name == "keys" or name == "values" or name == "items":
+      i64 rl2 = new_seq(c, T_LST)
+      std::vector<i64> out3;
+      range(i4, 0, static_cast<i64>(c.dicts[o % STRBASE].keys.size())):
+        if name == "keys":
+          out3.push_back(c.dicts[o % STRBASE].keys[i4]);
+        elseif name == "values":
+          out3.push_back(c.dicts[o % STRBASE].vals[i4]);
+        else:
+          i64 tp = new_seq(c, T_TUP)
+          c.lists[tp % STRBASE] = std::vector<i64>{c.dicts[o % STRBASE].keys[i4], c.dicts[o % STRBASE].vals[i4]};
+          out3.push_back(tp);
+        end
+      end
+      c.lists[rl2 % STRBASE] = out3;
+      return rl2
+    elseif name == "pop" and (n == 1 or n == 2):
+      i64 p2 = dict_find(c.dicts[o % STRBASE], a[0])
+      if p2 < 0:
+        if n == 2:
+          return a[1]
+        end
+        return throw_err(c, "KeyError", to_str(c, a[0], 1))
+      end
+      i64 v2 = c.dicts[o % STRBASE].vals[p2]
+      Dict nd;
+      range(i5, 0, static_cast<i64>(c.dicts[o % STRBASE].keys.size())):
+        if i5 != p2:
+          dict_set(nd, c.dicts[o % STRBASE].keys[i5], c.dicts[o % STRBASE].vals[i5])
+        end
+      end
+      c.dicts[o % STRBASE] = nd;
+      return v2
+    end
+  end
+  return throw_err(c, "AttributeError", "objek tidak punya metode '" + name + "'")
+end

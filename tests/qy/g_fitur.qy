@@ -1,0 +1,37 @@
+print(7 / 2, 6 / 3, -7.5 % 2, 10.0 // 3, 2 ** 0.5)
+print(0.1 + 0.2, 1e3, 1.5e-7, 1e16, 123456789.0 * 10)
+print(True + True, True == 1)
+x = None
+print(x is None, x is not None)
+print('it\'s', "say \"hi\"", "baris\\baru")
+a = 5
+b = a if a > 3 else 0
+print(b, 1 if False else 2, (1 if True else 2) + 10)
+t = (1, 2, 3)
+print(t[1], t[-1], t[0:2], (4,), ())
+d = {}
+d[1] = "x"
+d["k"] = [1, 2]
+d["k"].append(3)
+print(d, len(d))
+def rekursi(n):
+    return rekursi(n + 1)
+try:
+    rekursi(0)
+except RecursionError:
+    print("rekursi terlalu dalam")
+for i in range(5):
+    try:
+        if i == 3:
+            break
+        print("i", i)
+    except ValueError:
+        pass
+print("keluar", i)
+print(not 0, not "", 0 or "kosong", [] or [1], 5 and 6)
+print(2 ** 40, 10 ** 15)
+print(sorted(["pisang", "apel", "jeruk"]), max("a", "c", "b"))
+print(round(2.5), round(3.5), round(3.14159, 2), abs(-2.5))
+print(repr("a'b"), repr('say "x"'), repr("both ' and \""))
+print()
+print("selesai")

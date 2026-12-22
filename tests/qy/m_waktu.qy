@@ -1,0 +1,21 @@
+import time
+from time import sleep, perf_counter_ns as ns
+t0 = time.perf_counter_ms()
+sleep(0.02)
+print(time.perf_counter_ms() - t0 >= 20, time.time_ms() > 1700000000000, ns() >= 0, time.monotonic_ns() >= 0)
+try:
+    time.time_ns()
+except OverflowError:
+    print("time_ns di luar jangkauan int")
+try:
+    time.sleep(-1)
+except ValueError as e:
+    print(e)
+try:
+    time.perf_counter(1)
+except TypeError:
+    print("tidak menerima argumen")
+try:
+    time.sleep("x")
+except TypeError:
+    print("sleep butuh angka")

@@ -1,0 +1,5 @@
+print("paket hewan dimuat")
+JENIS = "mamalia"
+
+def deskripsi(nama):
+    return nama + " adalah " + JENIS

@@ -1,0 +1,9 @@
+# memakai ekstensi C (statistik.so) dan C++ (matriks.so)
+import statistik
+import matriks
+
+print(statistik.kuadrat(12), statistik.gcd(84, 36))
+print(statistik.kapital("halo qython"))
+print(statistik.ulang("ab", 3))
+print(matriks.det2(3, 8, 4, 6))
+print(matriks.fib_native(40))

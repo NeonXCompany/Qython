@@ -1,0 +1,133 @@
+# Algoritma pengurutan array tanpa memakai sort/sorted bawaan
+def bubble_sort(data):
+    a = list(data)
+    n = len(a)
+    for i in range(n):
+        tukar = False
+        for j in range(n - 1 - i):
+            if a[j] > a[j + 1]:
+                tmp = a[j]
+                a[j] = a[j + 1]
+                a[j + 1] = tmp
+                tukar = True
+        if not tukar:
+            break
+    return a
+
+def selection_sort(data):
+    a = list(data)
+    n = len(a)
+    for i in range(n - 1):
+        kecil = i
+        for j in range(i + 1, n):
+            if a[j] < a[kecil]:
+                kecil = j
+        tmp = a[i]
+        a[i] = a[kecil]
+        a[kecil] = tmp
+    return a
+
+def insertion_sort(data):
+    a = list(data)
+    for i in range(1, len(a)):
+        nilai = a[i]
+        j = i - 1
+        while j >= 0 and a[j] > nilai:
+            a[j + 1] = a[j]
+            j -= 1
+        a[j + 1] = nilai
+    return a
+
+def merge_sort(data):
+    if len(data) <= 1:
+        return list(data)
+    tengah = len(data) // 2
+    kiri = merge_sort(data[:tengah])
+    kanan = merge_sort(data[tengah:])
+    hasil = []
+    i = 0
+    j = 0
+    while i < len(kiri) and j < len(kanan):
+        if kiri[i] <= kanan[j]:
+            hasil.append(kiri[i])
+            i += 1
+        else:
+            hasil.append(kanan[j])
+            j += 1
+    hasil.extend(kiri[i:])
+    hasil.extend(kanan[j:])
+    return hasil
+
+def quick_sort(data):
+    if len(data) <= 1:
+        return list(data)
+    pivot = data[len(data) // 2]
+    kecil = [x for x in data if x < pivot]
+    sama = [x for x in data if x == pivot]
+    besar = [x for x in data if x > pivot]
+    return quick_sort(kecil) + sama + quick_sort(besar)
+
+def counting_sort(data, maks):
+    hitung = [0] * (maks + 1)
+    for x in data:
+        hitung[x] += 1
+    hasil = []
+    for nilai in range(maks + 1):
+        for _ in range(hitung[nilai]):
+            hasil.append(nilai)
+    return hasil
+
+def terurut(a):
+    for i in range(len(a) - 1):
+        if a[i] > a[i + 1]:
+            return False
+    return True
+
+def cari_biner(a, target):
+    kiri = 0
+    kanan = len(a) - 1
+    while kiri <= kanan:
+        tengah = (kiri + kanan) // 2
+        if a[tengah] == target:
+            return tengah
+        elif a[tengah] < target:
+            kiri = tengah + 1
+        else:
+            kanan = tengah - 1
+    return -1
+
+data = [64, 25, 12, 22, 11, 90, 5, 25]
+print("asli     :", data)
+print("bubble   :", bubble_sort(data))
+print("selection:", selection_sort(data))
+print("insertion:", insertion_sort(data))
+print("merge    :", merge_sort(data))
+print("quick    :", quick_sort(data))
+print("counting :", counting_sort(data, 90))
+print("data asli tidak berubah:", data)
+
+# 200 angka pseudo-acak (generator Park-Miller), lalu diverifikasi
+seed = 42
+def acak(batas):
+    global seed
+    seed = (seed * 16807) % 2147483647
+    return seed % batas
+
+besar = []
+for _ in range(200):
+    besar.append(acak(1000))
+hasil = merge_sort(besar)
+print("200 angka: terurut?", terurut(hasil), "min", hasil[0], "maks", hasil[-1])
+print("sama dengan bubble?", hasil == bubble_sort(besar), "| sama dengan quick?", hasil == quick_sort(besar))
+print("sepuluh terkecil:", hasil[:10])
+bagus = insertion_sort(data)
+print("cari 22 ->", cari_biner(bagus, 22), "| cari 23 ->", cari_biner(bagus, 23))
+
+# urut berdasarkan kunci (stabil), lambda, reverse
+buah = ["pisang", "apel", "jeruk", "kiwi", "mangga"]
+print(sorted(buah))
+print(sorted(buah, key=lambda s: len(s)))
+print(sorted(buah, key=lambda s: len(s), reverse=True))
+siswa = [("ani", 80), ("budi", 95), ("cici", 80), ("dedi", 70)]
+print(sorted(siswa, key=lambda s: s[1], reverse=True))
+print([nama for nama, nilai in sorted(siswa, key=lambda s: (s[1], s[0]))])

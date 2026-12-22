@@ -1,0 +1,143 @@
+\\ Adaptor: tokenizer RESMI CPython (port ke OQ di cpylexer/) -> format token Qython
+\\ Token = 5 field i64: kind, start, end, line, col. f-string yang dipecah lexer resmi digabung menjadi satu STRING.
+#use(cpylexer/lexer.obh)
+
+const var K_ENDMARKER = 0
+set(K_ENDMARKER == i64) = true
+const var K_NAME = 1
+set(K_NAME == i64) = true
+const var K_KEYWORD = 2
+set(K_KEYWORD == i64) = true
+const var K_NUMBER = 3
+set(K_NUMBER == i64) = true
+const var K_STRING = 4
+set(K_STRING == i64) = true
+const var K_OP = 5
+set(K_OP == i64) = true
+const var K_NEWLINE = 6
+set(K_NEWLINE == i64) = true
+const var K_INDENT = 7
+set(K_INDENT == i64) = true
+const var K_DEDENT = 8
+set(K_DEDENT == i64) = true
+const var K_ERROR = 9
+set(K_ERROR == i64) = true
+const var TOKW = 5
+set(TOKW == int) = true
+
+func(slice(strings s, i64 a, i64 b)) -> strings:
+  return s.substr(a, b - a)
+end
+
+\\ 35 keyword Python (urutan keyword.kwlist); 0 = bukan keyword
+func(keyword_id(strings w)) -> i64:
+  when w:
+    is "False", "None", "True", "and", "as", "assert", "async", "await", "break", "class":
+      return 1
+    is "continue", "def", "del", "elif", "else", "except", "finally", "for", "from", "global":
+      return 1
+    is "if", "import", "in", "is", "lambda", "nonlocal", "not", "or", "pass", "raise":
+      return 1
+    is "return", "try", "while", "with", "yield":
+      return 1
+    else:
+      return 0
+  end
+end
+
+func(push_tok(array toks, i64 kind, i64 s, i64 e, i64 line, i64 col)) -> i64:
+  toks.push(kind)
+  toks.push(s)
+  toks.push(e)
+  toks.push(line)
+  toks.push(col)
+  return 0
+end
+
+\\ Mengembalikan 0 jika sukses, 1 jika galat (pesan resmi di msg, token K_ERROR dengan nomor baris di akhir toks).
+func(qy_tokenize_msg(strings src, array toks, std::string& msg)) -> i64:
+  LTok tok;
+  lx_prepare(tok, src, 1, NL_IMPLY)
+  LToken token;
+  i64 fdepth = 0
+  i64 fstart = -1
+  i64 fline = 0
+  i64 fcol = 0
+  loop:
+    i64 t = lx_tokenizer_get(tok, token)
+    if t == TK_ERRORTOKEN:
+      i64 eline = (tok.errline > 0) ? tok.errline : tok.lineno
+      msg = tok.errmsg;
+      if msg.empty():
+        if tok.done == E_DEDENT:
+          msg = "unindent does not match any outer indentation level";
+        elseif tok.done == E_TABSPACE:
+          msg = "inconsistent use of tabs and spaces in indentation";
+        elseif tok.done == E_TOODEEP:
+          msg = "too many levels of indentation";
+        elseif tok.done == E_LINECONT:
+          msg = "unexpected character after line continuation character";
+        elseif tok.done == E_EOF and tok.level > 0:
+          msg = "'" + std::string(1, static_cast<char>(tok.pst[tok.level - 1])) + "' was never closed";
+          eline = tok.plineno[tok.level - 1]
+        elseif tok.done == E_EOF:
+          msg = "unexpected EOF while parsing";
+        else:
+          msg = "invalid token";
+        end
+      end
+      push_tok(toks, K_ERROR, 0, 0, eline, 0)
+      return 1
+    end
+    if t == TK_TSTRING_START:
+      msg = "t-string belum didukung";
+      push_tok(toks, K_ERROR, 0, 0, token.sl, 0)
+      return 1
+    end
+    if t == TK_FSTRING_START:
+      if fdepth == 0:
+        fstart = token.s
+        fline = token.sl
+        fcol = token.sc
+      end
+      fdepth = fdepth + 1
+    elseif t == TK_FSTRING_END:
+      fdepth = fdepth - 1
+      if fdepth == 0:
+        push_tok(toks, K_STRING, fstart, token.e, fline, fcol)
+      end
+    elseif fdepth == 0:
+      i64 kind = K_OP
+      i64 s = token.s
+      i64 e = token.e
+      if t == TK_NAME:
+        kind = (keyword_id(slice(src, s, e)) > 0) ? K_KEYWORD : K_NAME
+      elseif t == TK_NUMBER:
+        kind = K_NUMBER
+      elseif t == TK_STRING:
+        kind = K_STRING
+      elseif t == TK_NEWLINE:
+        kind = K_NEWLINE
+      elseif t == TK_INDENT:
+        kind = K_INDENT
+      elseif t == TK_DEDENT:
+        kind = K_DEDENT
+      elseif t == TK_ENDMARKER:
+        kind = K_ENDMARKER
+      end
+      if s < 0:
+        s = 0
+        e = 0
+      end
+      push_tok(toks, kind, s, e, token.sl, token.sc)
+    end
+    if t == TK_ENDMARKER:
+      return 0
+    end
+  end
+end
+
+func(qy_tokenize(strings src, array toks, array ind)) -> i64:
+  std::string m;
+  return qy_tokenize_msg(src, toks, m)
+end

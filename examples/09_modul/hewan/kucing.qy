@@ -1,0 +1,8 @@
+from hewan import deskripsi
+
+class Kucing:
+    def __init__(self, nama):
+        self.nama = nama
+
+    def info(self):
+        return deskripsi(self.nama) + " (kucing)"

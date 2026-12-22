@@ -1,0 +1,9 @@
+# import modul, paket dengan __init__.qy, alias, from ... import
+import matematika
+import hewan.kucing as hk
+from matematika import rata_rata as avg
+
+print(matematika.luas_lingkaran(2))
+print(avg([1, 2, 3, 4]))
+k = hk.Kucing("Tom")
+print(k.info())

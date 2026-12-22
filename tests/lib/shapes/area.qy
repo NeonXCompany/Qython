@@ -1,0 +1,3 @@
+from shapes import unit
+def rect(w, h):
+    return w * h * unit

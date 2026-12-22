@@ -1,0 +1,7 @@
+PI = 3.14159
+
+def luas_lingkaran(r):
+    return PI * r * r
+
+def rata_rata(data):
+    return sum(data) / len(data)

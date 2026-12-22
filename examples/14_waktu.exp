@@ -1,0 +1,7 @@
+hasil: 2666646666700000
+satuan konsisten: True True True
+ns bertipe int: True | detik bertipe float: True
+bangun - tidur 50 ms terukur: True True True True
+jam dinding masuk akal: True
+monotonic naik: True
+waktu CPU tidak negatif: True True

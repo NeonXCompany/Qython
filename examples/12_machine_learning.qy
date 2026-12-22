@@ -1,0 +1,133 @@
+# Machine learning sederhana tanpa library:
+# regresi linear, regresi logistik, k-means, dan jaringan saraf kecil untuk XOR
+import math
+
+seed = 7
+def acak():
+    global seed
+    seed = (seed * 16807) % 2147483647
+    return seed / 2147483647
+
+def sigmoid(z):
+    return 1.0 / (1.0 + math.exp(-z))
+
+print("== 1. Regresi linear (gradient descent): y = 3x + 2 ==")
+xs = []
+ys = []
+for i in range(50):
+    x = i / 10.0
+    xs.append(x)
+    ys.append(3 * x + 2 + (acak() - 0.5) * 0.4)
+w = 0.0
+b = 0.0
+lr = 0.02
+n = len(xs)
+for epoch in range(2000):
+    dw = 0.0
+    db = 0.0
+    for i in range(n):
+        galat = (w * xs[i] + b) - ys[i]
+        dw += galat * xs[i]
+        db += galat
+    w -= lr * 2 * dw / n
+    b -= lr * 2 * db / n
+mse = 0.0
+for i in range(n):
+    mse += ((w * xs[i] + b) - ys[i]) ** 2
+mse /= n
+print(f"w = {w:.3f}  b = {b:.3f}  mse = {mse:.4f}")
+print(f"prediksi x=10 -> {w * 10 + b:.2f}")
+
+print("== 2. Regresi logistik: dua kelompok titik ==")
+titik = []
+label = []
+for i in range(60):
+    titik.append([1.0 + acak() * 2.0, 1.0 + acak() * 2.0])
+    label.append(0)
+    titik.append([4.0 + acak() * 2.0, 4.0 + acak() * 2.0])
+    label.append(1)
+w1 = 0.0
+w2 = 0.0
+bias = 0.0
+m = len(titik)
+for epoch in range(300):
+    g1 = 0.0
+    g2 = 0.0
+    gb = 0.0
+    for i in range(m):
+        p = sigmoid(w1 * titik[i][0] + w2 * titik[i][1] + bias)
+        e = p - label[i]
+        g1 += e * titik[i][0]
+        g2 += e * titik[i][1]
+        gb += e
+    w1 -= 0.1 * g1 / m
+    w2 -= 0.1 * g2 / m
+    bias -= 0.1 * gb / m
+benar = 0
+for i in range(m):
+    prediksi = 1 if sigmoid(w1 * titik[i][0] + w2 * titik[i][1] + bias) >= 0.5 else 0
+    if prediksi == label[i]:
+        benar += 1
+print(f"akurasi: {benar}/{m}")
+print(f"P(kelas 1 | (1.5, 1.5)) = {sigmoid(w1 * 1.5 + w2 * 1.5 + bias):.3f}")
+print(f"P(kelas 1 | (5.0, 5.0)) = {sigmoid(w1 * 5.0 + w2 * 5.0 + bias):.3f}")
+
+print("== 3. K-means (k = 2) ==")
+pusat = [[titik[0][0], titik[0][1]], [titik[1][0], titik[1][1]]]
+for iterasi in range(10):
+    jumlah = [[0.0, 0.0], [0.0, 0.0]]
+    cacah = [0, 0]
+    for p in titik:
+        d0 = (p[0] - pusat[0][0]) ** 2 + (p[1] - pusat[0][1]) ** 2
+        d1 = (p[0] - pusat[1][0]) ** 2 + (p[1] - pusat[1][1]) ** 2
+        k = 0 if d0 <= d1 else 1
+        jumlah[k][0] += p[0]
+        jumlah[k][1] += p[1]
+        cacah[k] += 1
+    for k in range(2):
+        if cacah[k] > 0:
+            pusat[k][0] = jumlah[k][0] / cacah[k]
+            pusat[k][1] = jumlah[k][1] / cacah[k]
+for k in range(2):
+    print(f"pusat {k}: ({pusat[k][0]:.2f}, {pusat[k][1]:.2f})  anggota: {cacah[k]}")
+
+print("== 4. Jaringan saraf 2-4-1 belajar XOR ==")
+H = 4
+w_ih = [[(acak() - 0.5) * 2 for _ in range(2)] for _ in range(H)]
+b_h = [0.0] * H
+w_ho = [(acak() - 0.5) * 2 for _ in range(H)]
+b_o = 0.0
+
+def maju(x1, x2):
+    h = []
+    for j in range(H):
+        h.append(sigmoid(w_ih[j][0] * x1 + w_ih[j][1] * x2 + b_h[j]))
+    z = b_o
+    for j in range(H):
+        z += w_ho[j] * h[j]
+    return h, sigmoid(z)
+
+data = [([0, 0], 0), ([0, 1], 1), ([1, 0], 1), ([1, 1], 0)]
+lr = 1.0
+for epoch in range(3000):
+    for pasangan in data:
+        x = pasangan[0]
+        t = pasangan[1]
+        h, o = maju(x[0], x[1])
+        d_o = (o - t) * o * (1 - o)
+        for j in range(H):
+            d_h = d_o * w_ho[j] * h[j] * (1 - h[j])
+            w_ho[j] -= lr * d_o * h[j]
+            w_ih[j][0] -= lr * d_h * x[0]
+            w_ih[j][1] -= lr * d_h * x[1]
+            b_h[j] -= lr * d_h
+        b_o -= lr * d_o
+benar = 0
+for pasangan in data:
+    x = pasangan[0]
+    h, o = maju(x[0], x[1])
+    kelas = 1 if o >= 0.5 else 0
+    if kelas == pasangan[1]:
+        benar += 1
+    print(f"{x[0]} XOR {x[1]} -> {o:.3f}  (kelas {kelas})")
+print(f"benar: {benar}/4")

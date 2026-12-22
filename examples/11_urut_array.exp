@@ -1,0 +1,17 @@
+asli     : [64, 25, 12, 22, 11, 90, 5, 25]
+bubble   : [5, 11, 12, 22, 25, 25, 64, 90]
+selection: [5, 11, 12, 22, 25, 25, 64, 90]
+insertion: [5, 11, 12, 22, 25, 25, 64, 90]
+merge    : [5, 11, 12, 22, 25, 25, 64, 90]
+quick    : [5, 11, 12, 22, 25, 25, 64, 90]
+counting : [5, 11, 12, 22, 25, 25, 64, 90]
+data asli tidak berubah: [64, 25, 12, 22, 11, 90, 5, 25]
+200 angka: terurut? True min 0 maks 993
+sama dengan bubble? True | sama dengan quick? True
+sepuluh terkecil: [0, 9, 9, 22, 22, 27, 28, 31, 49, 55]
+cari 22 -> 3 | cari 23 -> -1
+['apel', 'jeruk', 'kiwi', 'mangga', 'pisang']
+['apel', 'kiwi', 'jeruk', 'pisang', 'mangga']
+['pisang', 'mangga', 'jeruk', 'apel', 'kiwi']
+[('budi', 95), ('ani', 80), ('cici', 80), ('dedi', 70)]
+['dedi', 'ani', 'cici', 'budi']

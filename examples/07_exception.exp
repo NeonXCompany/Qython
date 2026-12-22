@@ -1,0 +1,14 @@
+sisa: 70
+selesai 30
+gagal: saldo kurang
+selesai 500
+salah: jumlah harus positif
+selesai -5
+galat: integer division or modulo by zero
+galat: list index out of range
+kunci hilang: 'b'
+nama tidak ada
+galat nilai: invalid literal for int() with base 10: 'abc'
+20 -1
+luar menangkap: dalam
+matematika rusak

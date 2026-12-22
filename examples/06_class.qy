@@ -1,0 +1,46 @@
+# class, pewarisan, super(), atribut dan metode
+class Hewan:
+    def __init__(self, nama):
+        self.nama = nama
+        self.energi = 10
+
+    def suara(self):
+        return "..."
+
+    def kenalkan(self):
+        return self.nama + " berkata " + self.suara()
+
+    def makan(self, porsi):
+        self.energi += porsi
+        return self.energi
+
+class Kucing(Hewan):
+    def __init__(self, nama):
+        super().__init__(nama)
+        self.mainan = []
+
+    def suara(self):
+        return "meong"
+
+    def beri(self, m):
+        self.mainan.append(m)
+
+class Anjing(Hewan):
+    def suara(self):
+        return "guk"
+
+k = Kucing("Tom")
+a = Anjing("Rex")
+h = Hewan("Umum")
+print(k.kenalkan())
+print(a.kenalkan())
+print(h.kenalkan())
+k.beri("bola")
+k.beri("tali")
+print(k.mainan, len(k.mainan))
+print(k.makan(5), k.makan(5), a.energi)
+k.energi = 0
+print(k.energi, k.nama)
+daftar = [k, a, h]
+for hw in daftar:
+    print(hw.nama, hw.suara())

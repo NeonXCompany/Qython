@@ -1,0 +1,33 @@
+# modul time (bawaan): mengukur durasi dalam detik, milidetik, nanodetik, dan menit
+import time
+
+def ukur(fungsi):
+    mulai = time.perf_counter()
+    mulai_ns = time.perf_counter_ns()
+    hasil = fungsi()
+    detik = time.perf_counter() - mulai
+    nanodetik = time.perf_counter_ns() - mulai_ns
+    return hasil, detik, nanodetik
+
+def jumlah_kuadrat():
+    total = 0
+    for i in range(200000):
+        total += i * i
+    return total
+
+def tidur():
+    time.sleep(0.05)
+    return "bangun"
+
+hasil, detik, ns = ukur(jumlah_kuadrat)
+ms = detik * 1000
+menit = detik / 60
+print("hasil:", hasil)
+print("satuan konsisten:", abs(ns / 1000000000 - detik) < 0.01, abs(ms / 1000 - detik) < 1e-9, abs(menit * 60 - detik) < 1e-9)
+print("ns bertipe int:", ns == int(ns), "| detik bertipe float:", detik > 0.0)
+
+pesan, detik, ns = ukur(tidur)
+print(pesan, "- tidur 50 ms terukur:", detik >= 0.05, ns >= 50000000, detik * 1000 >= 50, detik / 60 < 1)
+print("jam dinding masuk akal:", time.time() > 1700000000)
+print("monotonic naik:", time.monotonic() <= time.monotonic())
+print("waktu CPU tidak negatif:", time.process_time() >= 0, time.process_time_ns() >= 0)

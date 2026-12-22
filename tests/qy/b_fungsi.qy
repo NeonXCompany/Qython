@@ -1,0 +1,27 @@
+def fib(n):
+    if n < 2:
+        return n
+    return fib(n - 1) + fib(n - 2)
+
+def fact(n):
+    r = 1
+    for i in range(2, n + 1):
+        r *= i
+    return r
+
+def grade(s):
+    if s >= 90:
+        return "A"
+    elif s >= 80:
+        return "B"
+    else:
+        return "C"
+
+x = 5
+def addx(a):
+    return a + x
+
+print(fib(15))
+print(fact(10))
+print(grade(95), grade(85), grade(10))
+print(addx(10))

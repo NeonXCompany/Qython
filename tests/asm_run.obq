@@ -1,0 +1,45 @@
+#include<stdio.h>
+#include<iostream>
+#use(../assemble.obh)
+
+func(dump_bytes(array a)) -> i64:
+  var line = 0
+  set(line == i64) = true
+  for (auto x : a):
+    write(x, " ")
+    line = line + 1
+  end
+  printf/n("")
+  return line
+end
+
+int main:
+  var n = input()
+  set(n == i64) = true
+  var first = input()
+  set(first == i64) = true
+  var ins = [0]
+  set(ins == array) = true
+  ins.clear()
+  range(i, 0, n * W):
+    var v = input()
+    set(v == i64) = true
+    ins.push(v)
+  end
+  var code = [0]
+  set(code == array) = true
+  code.clear()
+  var lnt = [0]
+  set(lnt == array) = true
+  lnt.clear()
+  var ext = [0]
+  set(ext == array) = true
+  ext.clear()
+  qy_assemble(code, lnt, ext, ins, n, first)
+  dump_bytes(code)
+  dump_bytes(lnt)
+  dump_bytes(ext)
+  range(j, 0, n):
+    printf/n(ins[j * W + F_OP] ins[j * W + F_ARG] ins[j * W + F_OFFSET])
+  end
+return end

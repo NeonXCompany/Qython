@@ -1,0 +1,93 @@
+#include<stdio.h>
+#include<iostream>
+#include<iterator>
+#include<vector>
+#include<string>
+#include<fstream>
+#include<sstream>
+#include<utility>
+#include<cstdlib>
+struct LFT { i64 mode = 0; i64 kind = 0; i64 quote = 0; i64 qsize = 0; i64 debug = 0; i64 rdepth = 0; i64 plevel = 0; i64 start = -1; i64 sline = -1; i64 scol = -1; i64 es = -1; i64 ee = -1; std::vector<std::pair<i64, i64>> comments; };
+struct LToken { i64 type = -1; i64 level = 0; i64 israw = 0; i64 isinc = 0; i64 s = -1; i64 e = -1; i64 sl = -1; i64 sc = -1; i64 el = -1; i64 ec = -1; std::string meta; i64 hasmeta = 0; };
+struct LTok { std::string src; i64 buf_offset = 0, cur = 0, inp = 0, start = -1, line_start = -1, done = 10, depth = 0, pending = 0, at_bol = 1, comment_newline = 0; std::vector<i64> stcol = std::vector<i64>(100, 0), stalt = std::vector<i64>(100, 0); i64 lineno = 0, sline = -1, scol = -1, level = 0; std::vector<i64> pst = std::vector<i64>(200, 0), plineno = std::vector<i64>(200, 0), pcol = std::vector<i64>(200, 0); i64 type_comments = 0; std::vector<LFT> fts; i64 extra = 0, implicit_nl = 0, barry = 0, allow_inc = 0, needs_nl = 0, nlines = 0, final_nl = 0; std::string errmsg; i64 errline = 0, errcol = 0, warns = 0; };
+#use(lexer.obh)
+
+func(escape_text(strings s)) -> strings:
+  std::string out;
+  for (auto ch : s):
+    unsigned char u = static_cast<unsigned char>(ch);
+    if ch == '\n':
+      out += "\\n";
+    elseif ch == '\r':
+      out += "\\r";
+    elseif ch == '\t':
+      out += "\\t";
+    elseif ch == '\\':
+      out += "\\\\";
+    elseif u < 32 or u == 127:
+      char hb[8];
+      std::snprintf(hb, 8, "\\x%02x", u);
+      out += hb;
+    else:
+      out += ch;
+    end
+  end
+  return out
+end
+
+int main:
+  std::ifstream cf("/proc/self/cmdline", std::ios::binary);
+  std::string cl((std::istreambuf_iterator<char>(cf)), std::istreambuf_iterator<char>());
+  std::vector<std::string> av;
+  std::stringstream cs(cl);
+  std::string tokn;
+  while std::getline(cs, tokn, '\0'):
+    av.push_back(tokn);
+  end
+  LTok tok;
+  i64 mode = NL_IMPLY
+  i64 preserve = 0
+  range(ai, 1, static_cast<i64>(av.size())):
+    if av[ai] == "--extra":
+      tok.extra = 1
+    elseif av[ai] == "--type-comments":
+      tok.type_comments = 1
+    elseif av[ai] == "--keep-newline":
+      mode = NL_KEEP
+    elseif av[ai] == "--append-newline":
+      mode = NL_APPEND
+    elseif av[ai] == "--preserve-crlf":
+      preserve = 1
+    elseif av[ai] == "--incomplete":
+      tok.allow_inc = 1
+    elseif av[ai] == "--barry":
+      tok.barry = 1
+    end
+  end
+  std::string srcdata((std::istreambuf_iterator<char>(std::cin)), std::istreambuf_iterator<char>());
+  lx_prepare(tok, srcdata, preserve, mode)
+  LToken token;
+  loop:
+    i64 t = lx_tokenizer_get(tok, token)
+    std::string text = (token.s >= 0) ? tok.src.substr(token.s, token.e - token.s) : std::string("<none>");
+    std::cout << tok_name(t) << " " << token.sl << ":" << token.sc << "-" << token.el << ":" << token.ec << " " << token.s << ":" << token.e << " L" << token.level;
+    if token.israw != 0:
+      std::cout << " raw";
+    end
+    if token.isinc != 0:
+      std::cout << " incomplete";
+    end
+    std::cout << " '" << escape_text(text) << "'";
+    if token.hasmeta != 0:
+      std::cout << " meta='" << escape_text(token.meta) << "'";
+    end
+    std::cout << "\n";
+    if t == TK_ERRORTOKEN:
+      std::cout << "ERROR line " << tok.errline << " col " << tok.errcol << " done=" << tok.done << ": " << tok.errmsg << "\n";
+      exit(1)
+    end
+    if t == TK_ENDMARKER:
+      stop
+    end
+  end
+return end

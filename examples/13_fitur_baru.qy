@@ -1,0 +1,56 @@
+# fitur tambahan: comprehension, lambda, parameter default, argumen kata kunci,
+# print(sep, end), for/while-else, del, modul math, enumerate/zip/map/filter
+import math
+from math import log as ln
+
+kuadrat = [x * x for x in range(6)]
+genap = [x for x in range(10) if x % 2 == 0]
+pasangan = [(a, b) for a in range(2) for b in "xy"]
+peta = {k: v for k, v in [("a", 1), ("b", 2)]}
+print(kuadrat, genap)
+print(pasangan, peta)
+
+tambah = lambda x, y=10: x + y
+print(tambah(1), tambah(1, 2), (lambda: 7)())
+
+def rumus(a, b=2, c=3):
+    return a * 100 + b * 10 + c
+
+print(rumus(1), rumus(1, 5), rumus(1, c=9), rumus(c=1, a=2, b=3))
+print("a", "b", "c", sep="-", end="!\n")
+
+for i in range(3):
+    pass
+else:
+    print("for selesai tanpa break")
+n = 0
+while n < 2:
+    n += 1
+else:
+    print("while selesai, n =", n)
+for i in range(5):
+    if i == 2:
+        break
+else:
+    print("tidak tercetak")
+
+d = {"a": 1, "b": 2}
+daftar = [1, 2, 3, 4]
+del d["a"]
+del daftar[1]
+x = 5
+del x
+print(d, daftar)
+try:
+    print(x)
+except NameError:
+    print("x sudah dihapus")
+
+print(math.sqrt(16), math.floor(2.7), math.ceil(2.1), math.exp(0), math.pow(2, 10))
+print(round(math.pi, 4), ln(1), math.tanh(0), math.fabs(-1.5))
+print(list(enumerate(["a", "b"], 1)), list(zip([1, 2], "xy")))
+print(any([0, 1]), all([1, 0]), list(reversed([1, 2, 3])))
+print(list(map(lambda v: v + 1, [1, 2])), list(filter(lambda v: v > 1, [1, 2, 3])))
+for i, nama in enumerate(["satu", "dua"]):
+    print(i, nama)
+print(sum([v * v for v in range(1, 4)]), max([len(s) for s in ["ab", "abcd", "abc"]]))

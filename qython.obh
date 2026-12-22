@@ -1,0 +1,2298 @@
+\\ Qython: compiler satu lintasan (token -> instruksi, tanpa AST) + VM tumpukan
+\\ Nilai semua i64: int biasa, string = STRBASE+idx, fungsi = FNBASE+idx
+#use(values.obh)
+#use(lexer.obh)
+const var JUMP_IF_FALSE_OR_POP = 300
+set(JUMP_IF_FALSE_OR_POP == int) = true
+const var JUMP_IF_TRUE_OR_POP = 301
+set(JUMP_IF_TRUE_OR_POP == int) = true
+const var PRINT = 302
+set(PRINT == int) = true
+
+func(tkk(Ctx& c, i64 off)) -> i64:
+  i64 i = (c.p + off) * TOKW
+  if i >= c.tk.len():
+    return K_ENDMARKER
+  end
+  return c.tk[i]
+end
+
+func(tkx(Ctx& c, i64 off)) -> strings:
+  i64 i = (c.p + off) * TOKW
+  if i >= c.tk.len():
+    return ""
+  end
+  return slice(c.src, c.tk[i + 1], c.tk[i + 2])
+end
+
+func(tkl(Ctx& c)) -> i64:
+  i64 i = c.p * TOKW
+  if i >= c.tk.len():
+    return 0
+  end
+  return c.tk[i + 3]
+end
+
+func(fail(Ctx& c, strings m)):
+  std::cerr << "SyntaxError: " << m << " (baris " << tkl(c) << ")" << std::endl;
+  std::exit(1);
+end
+
+func(rt_error(strings m)):
+  std::cerr << "RuntimeError: " << m << std::endl;
+  std::exit(1);
+end
+
+func(is_op(Ctx& c, strings s)) -> i64:
+  if tkk(c, 0) == K_OP and tkx(c, 0) == s:
+    return 1
+  end
+  return 0
+end
+
+func(is_kw(Ctx& c, strings s)) -> i64:
+  if tkk(c, 0) == K_KEYWORD and tkx(c, 0) == s:
+    return 1
+  end
+  return 0
+end
+
+func(expect_op(Ctx& c, strings s)) -> i64:
+  if is_op(c, s) == 0:
+    fail(c, "diharapkan '" + s + "'")
+  end
+  c.p = c.p + 1
+  return 0
+end
+
+func(gen(Ctx& c, i64 op, i64 arg)) -> i64:
+  c.code.push_back(op);
+  c.code.push_back(arg);
+  return static_cast<i64>(c.code.size() / 2) - 1
+end
+
+func(here(Ctx& c)) -> i64:
+  return static_cast<i64>(c.code.size() / 2)
+end
+
+func(find_name(std::vector<std::string>& v, strings s)) -> i64:
+  range(i, 0, static_cast<i64>(v.size())):
+    if v[i] == s:
+      return i
+    end
+  end
+  return -1
+end
+
+func(gref(Ctx& c, strings gname, i64 store)) -> i64:
+  i64 gi = find_name(c.gnames, gname)
+  if gi < 0:
+    c.gnames.push_back(gname);
+    gi = static_cast<i64>(c.gnames.size()) - 1
+  end
+  if store == 1:
+    return gen(c, STORE_GLOBAL, gi)
+  end
+  return gen(c, LOAD_GLOBAL, gi)
+end
+
+\\ store=1 simpan, store=0 muat. Di dalam fungsi: lokal bila terdaftar, selain itu global.
+func(var_ref(Ctx& c, strings nm, i64 store)) -> i64:
+  i64 li = find_name(c.lnames, nm)
+  if c.infn == 1 and li < 0 and store == 1 and find_name(c.gdecl, nm) < 0:
+    c.lnames.push_back(nm);
+    li = static_cast<i64>(c.lnames.size()) - 1
+  end
+  if c.infn == 1 and li >= 0:
+    if store == 1:
+      return gen(c, STORE_FAST, li)
+    end
+    return gen(c, LOAD_FAST, li)
+  end
+  std::string key = c.prefix + nm
+  auto rit = c.redir.find(key);
+  if store == 0 and rit != c.redir.end():
+    return gref(c, rit->second, 0)
+  end
+  return gref(c, key, store)
+end
+
+func(find_module(strings dotted)) -> strings:
+  std::string rel = dotted
+  std::replace(rel.begin(), rel.end(), '.', '/');
+  std::vector<std::string> dirs = {".", "qython_modules"};
+  const char* ev = std::getenv("QYPATH");
+  if ev != nullptr:
+    std::stringstream ss(ev);
+    std::string d;
+    while std::getline(ss, d, ':'):
+      dirs.push_back(d);
+    end
+  end
+  range(i, 0, static_cast<i64>(dirs.size())):
+    std::string b = dirs[i] + "/" + rel
+    if std::filesystem::exists(b + ".qy"):
+      return b + ".qy"
+    end
+    if std::filesystem::exists(b + "/__init__.qy"):
+      return b + "/__init__.qy"
+    end
+    if std::filesystem::exists(b + ".so"):
+      return b + ".so"
+    end
+  end
+  return ""
+end
+
+func(read_file(strings path)) -> strings:
+  std::ifstream f(path);
+  std::stringstream ss;
+  ss << f.rdbuf();
+  return ss.str()
+end
+
+\\ muat ekstensi .so (C/C++) lewat ABI Qython: qy_module_init(host) -> daftar QyFunc
+func(load_ext(Ctx& c, strings pfx, strings path)) -> i64:
+  void* h = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
+  if h == nullptr:
+    rt_error(std::string("gagal memuat ") + path + ": " + dlerror())
+  end
+  typedef const QyFunc* (*QyInit)(const QyHost*);
+  QyInit init = std::bit_cast<QyInit>(dlsym(h, "qy_module_init"));
+  if init == nullptr:
+    rt_error("ekstensi " + path + " tidak punya qy_module_init")
+  end
+  const QyFunc* fs = init(&g_host);
+  i64 n = 0
+  while fs[n].name != nullptr:
+    n = n + 1
+  end
+  range(i, 0, n):
+    c.nat.push_back(QyNative{fs[i].name, fs[i].fn, fs[i].nargs});
+    gen(c, LOAD_CONST, NATBASE + static_cast<i64>(c.nat.size()) - 1)
+    gref(c, pfx + fs[i].name, 1)
+  end
+  return 0
+end
+
+func(aug_op(strings o)) -> i64:
+  when o:
+    is "+=":
+      return NB_ADD
+    is "-=":
+      return NB_SUBTRACT
+    is "*=":
+      return NB_MULTIPLY
+    is "//=":
+      return NB_FLOOR_DIVIDE
+    is "/=":
+      return NB_TRUE_DIVIDE
+    is "%=":
+      return NB_REMAINDER
+    is "**=":
+      return NB_POWER
+    else:
+      return -1
+  end
+end
+
+\\ ---- ekspresi (Pratt). prioritas: or1 and2 not3 banding/in/is4 +-5 */ // %6 unary7 **8 ----
+func(unescape(strings body, i64 raw)) -> strings:
+  if raw == 1:
+    return body
+  end
+  std::string out;
+  i64 i = 0
+  i64 n = static_cast<i64>(body.size())
+  while i < n:
+    i64 ch = static_cast<unsigned char>(body[i])
+    if ch == '\\' and i + 1 < n:
+      i64 nx = static_cast<unsigned char>(body[i + 1])
+      if nx == 'n':
+        out += '\n';
+      elseif nx == 't':
+        out += '\t';
+      elseif nx == 'r':
+        out += '\r';
+      else:
+        out += static_cast<char>(nx);
+      end
+      i = i + 2
+    else:
+      out += static_cast<char>(ch);
+      i = i + 1
+    end
+  end
+  return out
+end
+
+func(is_jump_op(i64 op)) -> i64:
+  if op == POP_JUMP_IF_FALSE or op == POP_JUMP_IF_TRUE or op == JUMP or op == JUMP_IF_FALSE_OR_POP or op == JUMP_IF_TRUE_OR_POP:
+    return 1
+  end
+  return 0
+end
+
+\\ geser target jump pada instruksi [from, to) sebesar delta (dipakai oleh ekspresi `a if c else b`)
+func(relocate(Ctx& c, i64 from, i64 to, i64 delta)) -> i64:
+  range(i, from, to):
+    if is_jump_op(c.code[i * 2]) == 1:
+      c.code[i * 2 + 1] = c.code[i * 2 + 1] + delta;
+    end
+  end
+  return 0
+end
+
+func(parse_default(Ctx& c)) -> i64:
+  i64 k = tkk(c, 0)
+  std::string t = tkx(c, 0)
+  i64 neg = 0
+  if k == K_OP and t == "-":
+    neg = 1
+    c.p = c.p + 1
+    k = tkk(c, 0)
+    t = tkx(c, 0)
+  end
+  i64 v = NONEV
+  if k == K_NUMBER:
+    std::string d = t;
+    std::erase(d, '_');
+    if d.find("0x") == std::string::npos and d.find_first_of(".eE") != std::string::npos:
+      double dv = std::stod(d);
+      v = newfloat(c, (neg == 1) ? -dv : dv)
+    else:
+      i64 iv = static_cast<i64>(std::stoll(d, nullptr, 0))
+      v = (neg == 1) ? -iv : iv
+    end
+    c.p = c.p + 1
+  elseif k == K_STRING and neg == 0 and (t[0] == '"' or t[0] == '\'') and t.size() >= 2 and (t.size() < 6 or t[0] != t[1]):
+    v = newstr(c, unescape(t.substr(1, t.size() - 2), 0))
+    c.p = c.p + 1
+  elseif k == K_KEYWORD and neg == 0 and (t == "True" or t == "False" or t == "None"):
+    v = (t == "True") ? BOOLBASE + 1 : ((t == "False") ? BOOLBASE : NONEV)
+    c.p = c.p + 1
+  elseif neg == 0 and k == K_OP and t == "[" and tkk(c, 1) == K_OP and tkx(c, 1) == "]":
+    c.p = c.p + 2
+    v = new_seq(c, T_LST)
+  elseif neg == 0 and k == K_OP and t == "(" and tkk(c, 1) == K_OP and tkx(c, 1) == ")":
+    c.p = c.p + 2
+    v = new_seq(c, T_TUP)
+  elseif neg == 0 and k == K_OP and t == "{" and tkk(c, 1) == K_OP and tkx(c, 1) == "}":
+    c.p = c.p + 2
+    Dict nd;
+    c.dicts.push_back(nd);
+    v = DCTBASE + static_cast<i64>(c.dicts.size()) - 1
+  else:
+    fail(c, "nilai default parameter harus literal")
+  end
+  return v
+end
+
+func(parse_params(Ctx& c, strings endop, std::vector<std::string>& names, std::vector<i64>& defs)) -> i64:
+  while is_op(c, endop) == 0:
+    if tkk(c, 0) != K_NAME:
+      fail(c, "diharapkan nama parameter")
+    end
+    names.push_back(tkx(c, 0));
+    c.p = c.p + 1
+    if is_op(c, "=") == 1:
+      c.p = c.p + 1
+      defs.push_back(parse_default(c));
+    elseif defs.empty() == false:
+      fail(c, "parameter tanpa default setelah parameter dengan default")
+    end
+    if is_op(c, ",") == 1:
+      c.p = c.p + 1
+    elseif is_op(c, endop) == 0:
+      fail(c, "diharapkan ',' atau '" + endop + "'")
+    end
+  end
+  return 0
+end
+
+func(reg_fn(Ctx& c, i64 entry, std::vector<std::string>& names, std::vector<i64>& defs)) -> i64:
+  c.fentry.push_back(entry);
+  c.fnargs.push_back(static_cast<i64>(names.size()));
+  c.fnloc.push_back(0);
+  c.fnparams.push_back(names);
+  c.fndef.push_back(defs);
+  return static_cast<i64>(c.fentry.size()) - 1
+end
+
+\\ offset token `for` tingkat atas di dalam kurung literal saat ini (comprehension), atau -1
+func(find_comp_for(Ctx& c)) -> i64:
+  i64 i = 0
+  i64 depth = 0
+  loop:
+    i64 k = tkk(c, i)
+    if k == K_ENDMARKER or k == K_NEWLINE:
+      return -1
+    end
+    if k == K_OP:
+      std::string o = tkx(c, i)
+      if o == "(" or o == "[" or o == "{":
+        depth = depth + 1
+      elseif o == ")" or o == "]" or o == "}":
+        if depth == 0:
+          return -1
+        end
+        depth = depth - 1
+      end
+    elseif k == K_KEYWORD and depth == 0 and tkx(c, i) == "for":
+      return i
+    end
+    i = i + 1
+  end
+end
+
+\\ math.nama: konstanta -> LOAD_CONST, fungsi -> kode `special` untuk panggilan builtin
+func(math_ref(Ctx& c, strings nm)) -> i64:
+  if nm == "pi":
+    gen(c, LOAD_CONST, newfloat(c, 3.141592653589793))
+    return 0
+  end
+  if nm == "e":
+    gen(c, LOAD_CONST, newfloat(c, 2.718281828459045))
+    return 0
+  end
+  i64 id = builtin_id("math_" + nm)
+  if id < 0:
+    fail(c, "modul math tidak punya '" + nm + "'")
+  end
+  if is_op(c, "(") == 0:
+    fail(c, "fungsi math harus langsung dipanggil")
+  end
+  return id + 2
+end
+
+func(time_ref(Ctx& c, strings nm)) -> i64:
+  i64 id = builtin_id("time_" + nm)
+  if id < 0:
+    fail(c, "modul time tidak punya '" + nm + "'")
+  end
+  if is_op(c, "(") == 0:
+    fail(c, "fungsi time harus langsung dipanggil")
+  end
+  return id + 2
+end
+
+func(cmp_code(strings o)) -> i64:
+  when o:
+    is "<":
+      return 0
+    is "<=":
+      return 1
+    is "==":
+      return 2
+    is "!=":
+      return 3
+    is ">":
+      return 4
+    is ">=":
+      return 5
+    else:
+      return -1
+  end
+end
+
+func(is_cmp_op(Ctx& c)) -> i64:
+  if tkk(c, 0) == K_OP and cmp_code(tkx(c, 0)) >= 0:
+    return 1
+  end
+  return 0
+end
+
+func(expr(Ctx& c, i64 minp)) -> i64:
+  i64 startpc = here(c)
+  i64 k = tkk(c, 0)
+  std::string t = tkx(c, 0)
+  i64 special = 0
+  i64 force = 0
+  i64 fmn = 0
+  i64 compmode = 0
+  i64 cfor = 0
+  if k == K_NUMBER:
+    std::string d = t;
+    std::erase(d, '_');
+    if d.find_first_of("jJ") != std::string::npos:
+      fail(c, "bilangan kompleks belum didukung")
+    end
+    i64 base = 10
+    std::string dd = d;
+    if d.size() > 2 and d[0] == '0' and (d[1] == 'x' or d[1] == 'X'):
+      base = 16
+      dd = d.substr(2);
+    elseif d.size() > 2 and d[0] == '0' and (d[1] == 'b' or d[1] == 'B'):
+      base = 2
+      dd = d.substr(2);
+    elseif d.size() > 2 and d[0] == '0' and (d[1] == 'o' or d[1] == 'O'):
+      base = 8
+      dd = d.substr(2);
+    end
+    if base == 10 and d.find_first_of(".eE") != std::string::npos:
+      gen(c, LOAD_CONST, newfloat(c, std::stod(d)))
+    else:
+      gen(c, LOAD_CONST, static_cast<i64>(std::stoll(dd, nullptr, static_cast<int>(base))))
+    end
+    c.p = c.p + 1
+  elseif k == K_STRING:
+    i64 pl = 0
+    while pl < static_cast<i64>(t.size()) and t[pl] != '"' and t[pl] != '\'':
+      pl = pl + 1
+    end
+    std::string pf = t.substr(0, pl);
+    i64 isf = (pf.find_first_of("fF") != std::string::npos) ? 1 : 0
+    i64 isr = (pf.find_first_of("rR") != std::string::npos) ? 1 : 0
+    if pf.find_first_of("bBtT") != std::string::npos:
+      fail(c, "string bytes/template belum didukung")
+    end
+    i64 ql = 1
+    if static_cast<i64>(t.size()) >= pl + 6 and t[pl] == t[pl + 1] and t[pl + 1] == t[pl + 2]:
+      ql = 3
+    end
+    std::string body = t.substr(pl + ql, t.size() - pl - 2 * ql);
+    if isf == 0:
+      gen(c, LOAD_CONST, newstr(c, unescape(body, isr)))
+    else:
+      std::string lit;
+      i64 parts = 0
+      i64 i = 0
+      i64 n = static_cast<i64>(body.size())
+      while i < n:
+        char ch = body[i];
+        if ch == '{' and i + 1 < n and body[i + 1] == '{':
+          lit += '{';
+          i = i + 2
+        elseif ch == '}' and i + 1 < n and body[i + 1] == '}':
+          lit += '}';
+          i = i + 2
+        elseif ch == '{':
+          i64 depth = 1
+          i64 j = i + 1
+          i64 colon = -1
+          i64 inq = 0
+          loop:
+            if j >= n:
+              stop
+            end
+            i64 cj = static_cast<unsigned char>(body[j])
+            if inq != 0:
+              if cj == inq:
+                inq = 0
+              end
+            elseif cj == '"' or cj == '\'':
+              inq = cj
+            elseif cj == '(' or cj == '[' or cj == '{':
+              depth = depth + 1
+            elseif cj == ')' or cj == ']' or cj == '}':
+              depth = depth - 1
+              if depth == 0:
+                stop
+              end
+            elseif cj == ':' and depth == 1 and colon < 0:
+              colon = j
+            end
+            j = j + 1
+          end
+          if j >= n or depth != 0:
+            fail(c, "f-string tidak ditutup")
+          end
+          i64 eend = (colon < 0) ? j : colon
+          std::string etext = body.substr(i + 1, eend - i - 1);
+          std::string spec = (colon < 0) ? std::string("") : body.substr(colon + 1, j - colon - 1);
+          if !lit.empty():
+            gen(c, LOAD_CONST, newstr(c, unescape(lit, 0)))
+            parts = parts + 1
+            lit.clear();
+          end
+          oq::Array<i64> ntk;
+          oq::Array<i64> mind;
+          mind.push(0);
+          i64 terr = qy_tokenize(etext, ntk, mind)
+          if terr != 0:
+            fail(c, "ekspresi f-string tidak valid")
+          end
+          std::string osrc = c.src;
+          i64 opos = c.p
+          oq::Array<i64> otk;
+          std::swap(otk, c.tk);
+          std::swap(c.tk, ntk);
+          c.src = etext;
+          c.p = 0
+          expr(c, 0)
+          if tkk(c, 0) != K_NEWLINE and tkk(c, 0) != K_ENDMARKER:
+            fail(c, "ekspresi f-string tidak valid")
+          end
+          std::swap(c.tk, otk);
+          c.src = osrc;
+          c.p = opos
+          gen(c, LOAD_CONST, spec.empty() ? NONEV : newstr(c, spec))
+          gen(c, Q_FORMAT, 0)
+          parts = parts + 1
+          i = j + 1
+        else:
+          lit += ch;
+          i = i + 1
+        end
+      end
+      if !lit.empty():
+        gen(c, LOAD_CONST, newstr(c, unescape(lit, 0)))
+        parts = parts + 1
+      end
+      if parts == 0:
+        gen(c, LOAD_CONST, newstr(c, ""))
+      else:
+        gen(c, Q_BUILD_STR, parts)
+      end
+    end
+    c.p = c.p + 1
+  elseif k == K_KEYWORD and (t == "True" or t == "False" or t == "None"):
+    gen(c, LOAD_CONST, (t == "True") ? BOOLBASE + 1 : ((t == "False") ? BOOLBASE : NONEV))
+    c.p = c.p + 1
+  elseif k == K_NAME:
+    c.p = c.p + 1
+    std::string key = c.prefix + t;
+    i64 userdef = (find_name(c.gnames, key) >= 0 or find_name(c.lnames, t) >= 0 or c.redir.count(key) > 0 or c.modal.count(key) > 0) ? 1 : 0
+    if c.imath.count(key) > 0:
+      special = math_ref(c, c.imath[key])
+    elseif c.itime.count(key) > 0:
+      special = time_ref(c, c.itime[key])
+    elseif t == "print" and userdef == 0 and is_op(c, "(") == 1:
+      special = 1
+    elseif t == "super" and userdef == 0 and is_op(c, "(") == 1:
+      c.p = c.p + 1
+      expect_op(c, ")")
+      if c.curcls < 0:
+        fail(c, "super() di luar class")
+      end
+      gen(c, LOAD_CONST, CLSBASE + c.curcls)
+      gen(c, LOAD_FAST, 0)
+      expect_op(c, ".")
+      if tkk(c, 0) != K_NAME:
+        fail(c, "diharapkan nama metode")
+      end
+      fmn = newstr(c, tkx(c, 0)) - STRBASE
+      c.p = c.p + 1
+      force = 3
+    elseif userdef == 0 and builtin_id(t) >= 0 and is_op(c, "(") == 1:
+      special = 2 + builtin_id(t)
+    elseif userdef == 0 and c.bclass.count(t) > 0:
+      gen(c, LOAD_CONST, CLSBASE + c.bclass[t])
+    elseif c.modal.count(key) > 0 and is_op(c, ".") == 1:
+      std::string cur = c.modal[key];
+      loop:
+        c.p = c.p + 1
+        if tkk(c, 0) != K_NAME:
+          fail(c, "diharapkan nama atribut")
+        end
+        std::string an = tkx(c, 0)
+        c.p = c.p + 1
+        std::string cand = cur.substr(0, cur.size() - 1) + "." + an
+        if is_op(c, ".") == 1 and c.loaded.count(cand) > 0:
+          cur = cand + ".";
+        else:
+          if cur == "math." and c.mathint == 1:
+            special = math_ref(c, an)
+          elseif cur == "time." and c.timeint == 1:
+            special = time_ref(c, an)
+          else:
+            gref(c, cur + an, 0)
+          end
+          stop
+        end
+      end
+    else:
+      var_ref(c, t, 0)
+    end
+  elseif k == K_OP and t == "(":
+    c.p = c.p + 1
+    if is_op(c, ")") == 1:
+      c.p = c.p + 1
+      gen(c, Q_BUILD_TUPLE, 0)
+    else:
+      expr(c, 0)
+      if is_op(c, ",") == 1:
+        i64 tn = 1
+        while is_op(c, ",") == 1:
+          c.p = c.p + 1
+          if is_op(c, ")") == 1:
+            stop
+          end
+          expr(c, 0)
+          tn = tn + 1
+        end
+        expect_op(c, ")")
+        gen(c, Q_BUILD_TUPLE, tn)
+      else:
+        expect_op(c, ")")
+      end
+    end
+  elseif k == K_OP and t == "[":
+    c.p = c.p + 1
+    cfor = find_comp_for(c)
+    if cfor >= 0:
+      compmode = 1
+    else:
+      i64 ln = 0
+      while is_op(c, "]") == 0:
+        expr(c, 0)
+        ln = ln + 1
+        if is_op(c, ",") == 1:
+          c.p = c.p + 1
+        elseif is_op(c, "]") == 0:
+          fail(c, "diharapkan ',' atau ']'")
+        end
+      end
+      c.p = c.p + 1
+      gen(c, Q_BUILD_LIST, ln)
+    end
+  elseif k == K_OP and t == "{":
+    c.p = c.p + 1
+    cfor = find_comp_for(c)
+    if cfor >= 0:
+      compmode = 2
+    else:
+      i64 dn = 0
+      while is_op(c, "}") == 0:
+        expr(c, 0)
+        expect_op(c, ":")
+        expr(c, 0)
+        dn = dn + 1
+        if is_op(c, ",") == 1:
+          c.p = c.p + 1
+        elseif is_op(c, "}") == 0:
+          fail(c, "diharapkan ',' atau '}'")
+        end
+      end
+      c.p = c.p + 1
+      gen(c, Q_BUILD_DICT, dn)
+    end
+  elseif k == K_OP and t == "-":
+    c.p = c.p + 1
+    expr(c, 7)
+    gen(c, UNARY_NEGATIVE, 0)
+  elseif k == K_OP and t == "+":
+    c.p = c.p + 1
+    expr(c, 7)
+  elseif k == K_KEYWORD and t == "lambda":
+    c.p = c.p + 1
+    std::vector<std::string> lnm;
+    std::vector<i64> ldf;
+    parse_params(c, ":", lnm, ldf)
+    expect_op(c, ":")
+    std::vector<std::string> osave = c.lnames;
+    std::vector<std::string> ogd = c.gdecl;
+    i64 oinf = c.infn
+    i64 ocls = c.inclass
+    c.lnames = lnm;
+    c.gdecl.clear();
+    c.infn = 1
+    c.inclass = 0
+    i64 ljmp = gen(c, JUMP, 0)
+    i64 lfidx = reg_fn(c, here(c), lnm, ldf)
+    expr(c, 0)
+    gen(c, RETURN_VALUE, 0)
+    c.fnloc[lfidx] = static_cast<i64>(c.lnames.size());
+    c.code[ljmp * 2 + 1] = here(c);
+    c.lnames = osave;
+    c.gdecl = ogd;
+    c.infn = oinf
+    c.inclass = ocls
+    gen(c, LOAD_CONST, FNBASE + lfidx)
+  elseif k == K_KEYWORD and t == "not":
+    c.p = c.p + 1
+    expr(c, 3)
+    gen(c, UNARY_NOT, 0)
+  else:
+    fail(c, "ekspresi tidak valid: '" + t + "'")
+  end
+  if compmode != 0:
+    i64 elstart = c.p
+    i64 forpos = c.p + cfor
+    std::string cres = "$lc" + std::to_string(c.hid);
+    c.hid = c.hid + 1
+    gen(c, (compmode == 1) ? Q_BUILD_LIST : Q_BUILD_DICT, 0)
+    var_ref(c, cres, 1)
+    c.p = forpos
+    std::vector<i64> ctops;
+    std::vector<i64> cjfs;
+    std::vector<std::string> chix;
+    std::vector<std::vector<i64>> cconds;
+    loop:
+      if is_kw(c, "for") == 1:
+        c.p = c.p + 1
+        std::vector<std::string> cn;
+        loop:
+          if tkk(c, 0) != K_NAME:
+            fail(c, "diharapkan nama variabel pada comprehension")
+          end
+          cn.push_back(tkx(c, 0));
+          c.p = c.p + 1
+          if is_op(c, ",") == 1:
+            c.p = c.p + 1
+          else:
+            stop
+          end
+        end
+        if is_kw(c, "in") == 0:
+          fail(c, "diharapkan 'in'")
+        end
+        c.p = c.p + 1
+        expr(c, 1)
+        gen(c, Q_ITER, 0)
+        std::string hs = std::to_string(c.hid);
+        c.hid = c.hid + 1
+        std::string hit = "$ci" + hs;
+        std::string hix = "$cx" + hs;
+        var_ref(c, hit, 1)
+        gen(c, LOAD_CONST, 0)
+        var_ref(c, hix, 1)
+        i64 ctop = here(c)
+        var_ref(c, hix, 0)
+        var_ref(c, hit, 0)
+        gen(c, Q_LEN, 0)
+        gen(c, COMPARE_OP, 0)
+        i64 cjf = gen(c, POP_JUMP_IF_FALSE, 0)
+        var_ref(c, hit, 0)
+        var_ref(c, hix, 0)
+        gen(c, Q_SUBSCR, 0)
+        i64 cnn = static_cast<i64>(cn.size())
+        if cnn == 1:
+          var_ref(c, cn[0], 1)
+        else:
+          gen(c, Q_UNPACK, cnn)
+          range(cti, 0, cnn):
+            var_ref(c, cn[cti], 1)
+          end
+        end
+        ctops.push_back(ctop);
+        cjfs.push_back(cjf);
+        chix.push_back(hix);
+        cconds.push_back({});
+      elseif is_kw(c, "if") == 1:
+        c.p = c.p + 1
+        expr(c, 1)
+        if cjfs.empty():
+          fail(c, "'if' comprehension tanpa 'for'")
+        end
+        cconds.back().push_back(gen(c, POP_JUMP_IF_FALSE, 0));
+      else:
+        stop
+      end
+    end
+    i64 endp = c.p
+    c.p = elstart
+    var_ref(c, cres, 0)
+    expr(c, 0)
+    if compmode == 2:
+      expect_op(c, ":")
+      expr(c, 0)
+      gen(c, Q_DICT_SET, 0)
+    else:
+      gen(c, Q_LIST_APPEND, 0)
+    end
+    if c.p != forpos:
+      fail(c, "sintaks comprehension tidak valid")
+    end
+    i64 nlev = static_cast<i64>(ctops.size())
+    range(lv, 0, nlev):
+      i64 lq = nlev - 1 - lv
+      i64 ccont = here(c)
+      range(cci, 0, static_cast<i64>(cconds[lq].size())):
+        c.code[cconds[lq][cci] * 2 + 1] = ccont;
+      end
+      var_ref(c, chix[lq], 0)
+      gen(c, LOAD_CONST, 1)
+      gen(c, BINARY_OP, NB_ADD)
+      var_ref(c, chix[lq], 1)
+      gen(c, JUMP, ctops[lq])
+      c.code[cjfs[lq] * 2 + 1] = here(c);
+    end
+    c.p = endp
+    expect_op(c, (compmode == 1) ? "]" : "}")
+    var_ref(c, cres, 0)
+  end
+  loop:
+    i64 kind = 0
+    i64 mn = 0
+    if force != 0:
+      kind = force
+      mn = fmn
+      force = 0
+    elseif is_op(c, "(") == 1:
+      kind = 1
+    elseif is_op(c, ".") == 1:
+      c.p = c.p + 1
+      if tkk(c, 0) != K_NAME:
+        fail(c, "diharapkan nama atribut")
+      end
+      i64 nidx = newstr(c, tkx(c, 0)) - STRBASE
+      c.p = c.p + 1
+      if is_op(c, "(") == 1:
+        kind = 2
+        mn = nidx
+      else:
+        gen(c, Q_LOAD_ATTR, nidx)
+        next
+      end
+    elseif is_op(c, "[") == 1:
+      c.p = c.p + 1
+      i64 sliced = 0
+      if is_op(c, ":") == 1:
+        gen(c, LOAD_CONST, NONEV)
+        sliced = 1
+      else:
+        expr(c, 0)
+        if is_op(c, ":") == 1:
+          sliced = 1
+        end
+      end
+      if sliced == 1:
+        c.p = c.p + 1
+        if is_op(c, "]") == 1:
+          gen(c, LOAD_CONST, NONEV)
+        else:
+          expr(c, 0)
+        end
+        expect_op(c, "]")
+        gen(c, Q_SLICE, 0)
+      else:
+        expect_op(c, "]")
+        gen(c, Q_SUBSCR, 0)
+      end
+      next
+    else:
+      stop
+    end
+    c.p = c.p + 1
+    i64 an2 = 0
+    std::vector<std::string> kwn;
+    while is_op(c, ")") == 0:
+      if tkk(c, 0) == K_NAME and tkk(c, 1) == K_OP and tkx(c, 1) == "=":
+        kwn.push_back(tkx(c, 0));
+        c.p = c.p + 2
+        expr(c, 0)
+      else:
+        if kwn.empty() == false:
+          fail(c, "argumen posisi setelah argumen kata kunci")
+        end
+        expr(c, 0)
+        an2 = an2 + 1
+      end
+      if is_op(c, ",") == 1:
+        c.p = c.p + 1
+      elseif is_op(c, ")") == 0:
+        fail(c, "diharapkan ',' atau ')'")
+      end
+    end
+    c.p = c.p + 1
+    i64 nkw = static_cast<i64>(kwn.size())
+    if nkw > 0:
+      if kind == 3 or special >= 2:
+        fail(c, "argumen kata kunci tidak didukung di sini")
+      end
+      i64 th = new_seq(c, T_TUP)
+      std::vector<i64> thv;
+      range(ki, 0, nkw):
+        thv.push_back(newstr(c, kwn[ki]));
+      end
+      c.lists[th % STRBASE] = thv;
+      gen(c, LOAD_CONST, th)
+      if kind == 2:
+        gen(c, Q_CALLMKW, (mn * 64 + an2) * 64 + nkw)
+      elseif special == 1:
+        gen(c, Q_PRINT_KW, an2 * 64 + nkw)
+        special = 0
+      else:
+        gen(c, Q_CALLKW, an2 * 64 + nkw)
+      end
+    elseif kind == 3:
+      gen(c, Q_CALL_SUPER, mn * 64 + an2)
+    elseif kind == 2:
+      gen(c, Q_CALL_METHOD, mn * 64 + an2)
+    elseif special == 1:
+      gen(c, PRINT, an2)
+      special = 0
+    elseif special >= 2:
+      gen(c, Q_BUILTIN, (special - 2) * 64 + an2)
+      special = 0
+    else:
+      gen(c, CALL, an2)
+    end
+  end
+  loop:
+    i64 ik = tkk(c, 0)
+    std::string o = tkx(c, 0)
+    i64 pr = 0
+    i64 bop = -1
+    i64 cmp = -1
+    i64 sp = 0
+    i64 adv = 1
+    if ik == K_KEYWORD and o == "or":
+      pr = 1
+    elseif ik == K_KEYWORD and o == "and":
+      pr = 2
+    elseif ik == K_KEYWORD and o == "in":
+      pr = 4
+      sp = 1
+    elseif ik == K_KEYWORD and o == "is":
+      pr = 4
+      sp = 3
+      if tkk(c, 1) == K_KEYWORD and tkx(c, 1) == "not":
+        sp = 4
+        adv = 2
+      end
+    elseif ik == K_KEYWORD and o == "not" and tkk(c, 1) == K_KEYWORD and tkx(c, 1) == "in":
+      pr = 4
+      sp = 2
+      adv = 2
+    elseif ik == K_OP:
+      if o == "<":
+        pr = 4
+        cmp = 0
+      elseif o == "<=":
+        pr = 4
+        cmp = 1
+      elseif o == "==":
+        pr = 4
+        cmp = 2
+      elseif o == "!=":
+        pr = 4
+        cmp = 3
+      elseif o == ">":
+        pr = 4
+        cmp = 4
+      elseif o == ">=":
+        pr = 4
+        cmp = 5
+      elseif o == "+":
+        pr = 5
+        bop = NB_ADD
+      elseif o == "-":
+        pr = 5
+        bop = NB_SUBTRACT
+      elseif o == "*":
+        pr = 6
+        bop = NB_MULTIPLY
+      elseif o == "/":
+        pr = 6
+        bop = NB_TRUE_DIVIDE
+      elseif o == "//":
+        pr = 6
+        bop = NB_FLOOR_DIVIDE
+      elseif o == "%":
+        pr = 6
+        bop = NB_REMAINDER
+      elseif o == "**":
+        pr = 8
+        bop = NB_POWER
+      end
+    end
+    if pr == 0 or pr < minp:
+      stop
+    end
+    c.p = c.p + adv
+    if pr == 1 or pr == 2:
+      i64 j = gen(c, (pr == 1) ? JUMP_IF_TRUE_OR_POP : JUMP_IF_FALSE_OR_POP, 0)
+      expr(c, pr + 1)
+      c.code[j * 2 + 1] = here(c);
+    elseif sp > 0:
+      expr(c, pr + 1)
+      if sp <= 2:
+        gen(c, Q_CONTAINS, (sp == 2) ? 1 : 0)
+      else:
+        gen(c, Q_IS, (sp == 4) ? 1 : 0)
+      end
+    elseif pr == 8:
+      expr(c, 8)
+      gen(c, BINARY_OP, bop)
+    else:
+      expr(c, pr + 1)
+      if cmp >= 0 and is_cmp_op(c) == 1:
+        std::string tmpn = "$cmp" + std::to_string(c.hid);
+        c.hid = c.hid + 1
+        std::vector<i64> outs;
+        loop:
+          var_ref(c, tmpn, 1)
+          var_ref(c, tmpn, 0)
+          gen(c, COMPARE_OP, cmp)
+          outs.push_back(gen(c, JUMP_IF_FALSE_OR_POP, 0));
+          var_ref(c, tmpn, 0)
+          cmp = cmp_code(tkx(c, 0))
+          c.p = c.p + 1
+          expr(c, pr + 1)
+          if is_cmp_op(c) == 0:
+            stop
+          end
+        end
+        gen(c, COMPARE_OP, cmp)
+        range(oi, 0, static_cast<i64>(outs.size())):
+          c.code[outs[oi] * 2 + 1] = here(c);
+        end
+      elseif cmp >= 0:
+        gen(c, COMPARE_OP, cmp)
+      else:
+        gen(c, BINARY_OP, bop)
+      end
+    end
+  end
+  if minp == 0 and is_kw(c, "if") == 1:
+    c.p = c.p + 1
+    std::vector<i64> seg(c.code.begin() + startpc * 2, c.code.end());
+    c.code.resize(startpc * 2);
+    expr(c, 1)
+    i64 jf = gen(c, POP_JUMP_IF_FALSE, 0)
+    i64 segstart = here(c)
+    c.code.insert(c.code.end(), seg.begin(), seg.end());
+    relocate(c, segstart, here(c), segstart - startpc)
+    i64 jend = gen(c, JUMP, 0)
+    if is_kw(c, "else") == 0:
+      fail(c, "diharapkan 'else'")
+    end
+    c.p = c.p + 1
+    c.code[jf * 2 + 1] = here(c);
+    expr(c, 0)
+    c.code[jend * 2 + 1] = here(c);
+  end
+  return 0
+end
+
+func(expr_list(Ctx& c)) -> i64:
+  expr(c, 0)
+  if is_op(c, ",") == 1:
+    i64 n = 1
+    while is_op(c, ",") == 1:
+      c.p = c.p + 1
+      expr(c, 0)
+      n = n + 1
+    end
+    gen(c, Q_BUILD_TUPLE, n)
+  end
+  return 0
+end
+
+\\ jumlah nama pada target `a, b, c =` di posisi sekarang (0 jika bukan pola unpack)
+func(unpack_count(Ctx& c)) -> i64:
+  i64 i = 0
+  i64 n = 1
+  while tkk(c, i) == K_NAME and tkk(c, i + 1) == K_OP and tkx(c, i + 1) == ",":
+    i = i + 2
+    n = n + 1
+  end
+  if n >= 2 and tkk(c, i) == K_NAME and tkk(c, i + 1) == K_OP and tkx(c, i + 1) == "=":
+    return n
+  end
+  return 0
+end
+
+\\ ---- pembantu pernyataan ----
+func(end_simple(Ctx& c)) -> i64:
+  c.semi = 0
+  if tkk(c, 0) == K_NEWLINE:
+    c.p = c.p + 1
+  elseif is_op(c, ";") == 1:
+    c.p = c.p + 1
+    if tkk(c, 0) == K_NEWLINE:
+      c.p = c.p + 1
+    elseif tkk(c, 0) != K_ENDMARKER:
+      c.semi = 1
+    end
+  elseif tkk(c, 0) != K_ENDMARKER:
+    fail(c, "sintaks tidak valid")
+  end
+  return 0
+end
+
+\\ setelah ':' -> 0 = blok bertingkat (sampai DEDENT), 1 = satu pernyataan sebaris
+func(open_suite(Ctx& c)) -> i64:
+  expect_op(c, ":")
+  if tkk(c, 0) == K_NEWLINE:
+    c.p = c.p + 1
+    if tkk(c, 0) != K_INDENT:
+      fail(c, "diharapkan blok yang menjorok")
+    end
+    c.p = c.p + 1
+    return 0
+  end
+  return 1
+end
+
+func(close_loop(Ctx& c, i64 cont_target)) -> i64:
+  i64 h = here(c)
+  range(i, 0, static_cast<i64>(c.brk.back().size())):
+    c.code[c.brk.back()[i] * 2 + 1] = h;
+  end
+  range(j, 0, static_cast<i64>(c.cnt.back().size())):
+    c.code[c.cnt.back()[j] * 2 + 1] = cont_target;
+  end
+  c.brk.pop_back();
+  c.cnt.pop_back();
+  c.ltd.pop_back();
+  return 0
+end
+
+\\ limit: -1 = modul (sampai ENDMARKER), 0 = blok (sampai DEDENT), n>0 = n pernyataan
+func(parse_stmt(Ctx& c, i64 limit)) -> i64:
+  i64 count = 0
+  loop:
+    c.semi = 0
+    i64 k = tkk(c, 0)
+    std::string w = tkx(c, 0)
+    if k == K_ENDMARKER:
+      stop
+    end
+    if k == K_DEDENT and limit == 0:
+      c.p = c.p + 1
+      stop
+    end
+    if k == K_DEDENT or k == K_INDENT:
+      fail(c, "indentasi tidak terduga")
+    end
+    if k == K_NEWLINE:
+      c.p = c.p + 1
+      next
+    end
+    if c.inclass == 1 and k != K_STRING and (k == K_KEYWORD and (w == "def" or w == "pass")) == false:
+      fail(c, "di dalam class hanya boleh def dan pass")
+    end
+    if k == K_KEYWORD and w == "if":
+      std::vector<i64> ends;
+      c.p = c.p + 1
+      loop:
+        expr(c, 0)
+        i64 jf = gen(c, POP_JUMP_IF_FALSE, 0)
+        parse_stmt(c, open_suite(c))
+        if is_kw(c, "elif") == 1:
+          ends.push_back(gen(c, JUMP, 0));
+          c.code[jf * 2 + 1] = here(c);
+          c.p = c.p + 1
+        elseif is_kw(c, "else") == 1:
+          ends.push_back(gen(c, JUMP, 0));
+          c.code[jf * 2 + 1] = here(c);
+          c.p = c.p + 1
+          parse_stmt(c, open_suite(c))
+          stop
+        else:
+          c.code[jf * 2 + 1] = here(c);
+          stop
+        end
+      end
+      range(e, 0, static_cast<i64>(ends.size())):
+        c.code[ends[e] * 2 + 1] = here(c);
+      end
+    elseif k == K_KEYWORD and w == "while":
+      c.p = c.p + 1
+      i64 top = here(c)
+      expr(c, 0)
+      i64 jw = gen(c, POP_JUMP_IF_FALSE, 0)
+      c.brk.push_back({});
+      c.cnt.push_back({});
+      c.ltd.push_back(c.tdepth);
+      parse_stmt(c, open_suite(c))
+      gen(c, JUMP, top)
+      c.code[jw * 2 + 1] = here(c);
+      if is_kw(c, "else") == 1:
+        c.p = c.p + 1
+        parse_stmt(c, open_suite(c))
+      end
+      close_loop(c, top)
+    elseif k == K_KEYWORD and w == "for":
+      c.p = c.p + 1
+      std::vector<std::string> tnames;
+      loop:
+        if tkk(c, 0) != K_NAME:
+          fail(c, "diharapkan nama variabel")
+        end
+        tnames.push_back(tkx(c, 0));
+        c.p = c.p + 1
+        if is_op(c, ",") == 1:
+          c.p = c.p + 1
+        else:
+          stop
+        end
+      end
+      if is_kw(c, "in") == 0:
+        fail(c, "diharapkan 'in'")
+      end
+      c.p = c.p + 1
+      if tnames.size() == 1 and tkx(c, 0) == "range" and tkk(c, 1) == K_OP and tkx(c, 1) == "(" and find_name(c.gnames, c.prefix + "range") < 0:
+        std::string vn = tnames[0];
+        c.p = c.p + 2
+        expr(c, 0)
+        i64 nargs = 1
+        i64 step = 1
+        if is_op(c, ",") == 1:
+          c.p = c.p + 1
+          expr(c, 0)
+          nargs = 2
+        end
+        if is_op(c, ",") == 1:
+          c.p = c.p + 1
+          i64 sign = 1
+          if is_op(c, "-") == 1:
+            sign = -1
+            c.p = c.p + 1
+          end
+          if tkk(c, 0) != K_NUMBER:
+            fail(c, "step range harus literal bilangan bulat")
+          end
+          step = sign * static_cast<i64>(std::stoll(tkx(c, 0)))
+          c.p = c.p + 1
+        end
+        expect_op(c, ")")
+        if step == 0:
+          fail(c, "step range tidak boleh 0")
+        end
+        std::string hs = "$stop" + std::to_string(c.hid);
+        std::string hx = "$rx" + std::to_string(c.hid);
+        c.hid = c.hid + 1
+        var_ref(c, hs, 1)
+        if nargs == 1:
+          gen(c, LOAD_CONST, 0)
+        end
+        var_ref(c, hx, 1)
+        i64 ltop = here(c)
+        var_ref(c, hx, 0)
+        var_ref(c, hs, 0)
+        gen(c, COMPARE_OP, (step > 0) ? 0 : 4)
+        i64 jfor = gen(c, POP_JUMP_IF_FALSE, 0)
+        var_ref(c, hx, 0)
+        var_ref(c, vn, 1)
+        c.brk.push_back({});
+        c.cnt.push_back({});
+        c.ltd.push_back(c.tdepth);
+        parse_stmt(c, open_suite(c))
+        i64 cont = here(c)
+        var_ref(c, hx, 0)
+        gen(c, LOAD_CONST, step)
+        gen(c, BINARY_OP, NB_ADD)
+        var_ref(c, hx, 1)
+        gen(c, JUMP, ltop)
+        c.code[jfor * 2 + 1] = here(c);
+        if is_kw(c, "else") == 1:
+          c.p = c.p + 1
+          parse_stmt(c, open_suite(c))
+        end
+        close_loop(c, cont)
+      else:
+        expr_list(c)
+        gen(c, Q_ITER, 0)
+        std::string hidn = std::to_string(c.hid);
+        c.hid = c.hid + 1
+        std::string hit = "$it" + hidn;
+        std::string hix = "$ix" + hidn;
+        var_ref(c, hit, 1)
+        gen(c, LOAD_CONST, 0)
+        var_ref(c, hix, 1)
+        i64 gtop = here(c)
+        var_ref(c, hix, 0)
+        var_ref(c, hit, 0)
+        gen(c, Q_LEN, 0)
+        gen(c, COMPARE_OP, 0)
+        i64 jg = gen(c, POP_JUMP_IF_FALSE, 0)
+        var_ref(c, hit, 0)
+        var_ref(c, hix, 0)
+        gen(c, Q_SUBSCR, 0)
+        i64 tn2 = static_cast<i64>(tnames.size())
+        if tn2 == 1:
+          var_ref(c, tnames[0], 1)
+        else:
+          gen(c, Q_UNPACK, tn2)
+          range(ti, 0, tn2):
+            var_ref(c, tnames[ti], 1)
+          end
+        end
+        c.brk.push_back({});
+        c.cnt.push_back({});
+        c.ltd.push_back(c.tdepth);
+        parse_stmt(c, open_suite(c))
+        i64 gcont = here(c)
+        var_ref(c, hix, 0)
+        gen(c, LOAD_CONST, 1)
+        gen(c, BINARY_OP, NB_ADD)
+        var_ref(c, hix, 1)
+        gen(c, JUMP, gtop)
+        c.code[jg * 2 + 1] = here(c);
+        if is_kw(c, "else") == 1:
+          c.p = c.p + 1
+          parse_stmt(c, open_suite(c))
+        end
+        close_loop(c, gcont)
+      end
+    elseif k == K_KEYWORD and w == "def":
+      if c.infn == 1:
+        fail(c, "def bersarang belum didukung")
+      end
+      c.p = c.p + 1
+      if tkk(c, 0) != K_NAME:
+        fail(c, "diharapkan nama fungsi")
+      end
+      std::string fname = tkx(c, 0)
+      c.p = c.p + 1
+      expect_op(c, "(")
+      std::vector<std::string> pnames;
+      std::vector<i64> pdefs;
+      parse_params(c, ")", pnames, pdefs)
+      c.p = c.p + 1
+      c.lnames = pnames;
+      c.gdecl.clear();
+      c.infn = 1
+      i64 jover = gen(c, JUMP, 0)
+      i64 fidx = reg_fn(c, here(c), pnames, pdefs)
+      i64 savedcls = c.inclass
+      c.inclass = 0
+      parse_stmt(c, open_suite(c))
+      c.inclass = savedcls
+      gen(c, LOAD_CONST, NONEV)
+      gen(c, RETURN_VALUE, 0)
+      c.fnloc[fidx] = static_cast<i64>(c.lnames.size());
+      c.infn = 0
+      c.code[jover * 2 + 1] = here(c);
+      if c.inclass == 1:
+        gen(c, LOAD_CONST, newstr(c, fname))
+        gen(c, LOAD_CONST, FNBASE + fidx)
+        c.nmeth = c.nmeth + 1
+      else:
+        gen(c, LOAD_CONST, FNBASE + fidx)
+        var_ref(c, fname, 1)
+      end
+    elseif k == K_KEYWORD and w == "return":
+      if c.infn == 0:
+        fail(c, "return di luar fungsi")
+      end
+      c.p = c.p + 1
+      if tkk(c, 0) == K_NEWLINE or tkk(c, 0) == K_ENDMARKER:
+        gen(c, LOAD_CONST, NONEV)
+      else:
+        expr_list(c)
+      end
+      gen(c, RETURN_VALUE, 0)
+      end_simple(c)
+    elseif k == K_KEYWORD and w == "break":
+      if c.brk.empty():
+        fail(c, "break di luar loop")
+      end
+      range(tb, 0, c.tdepth - c.ltd.back()):
+        gen(c, Q_ENDTRY, 0)
+      end
+      c.brk.back().push_back(gen(c, JUMP, 0));
+      c.p = c.p + 1
+      end_simple(c)
+    elseif k == K_KEYWORD and w == "continue":
+      if c.cnt.empty():
+        fail(c, "continue di luar loop")
+      end
+      range(tc2, 0, c.tdepth - c.ltd.back()):
+        gen(c, Q_ENDTRY, 0)
+      end
+      c.cnt.back().push_back(gen(c, JUMP, 0));
+      c.p = c.p + 1
+      end_simple(c)
+    elseif k == K_KEYWORD and w == "pass":
+      c.p = c.p + 1
+      end_simple(c)
+    elseif k == K_KEYWORD and w == "class":
+      if c.infn == 1 or c.inclass == 1:
+        fail(c, "class bersarang belum didukung")
+      end
+      c.p = c.p + 1
+      if tkk(c, 0) != K_NAME:
+        fail(c, "diharapkan nama class")
+      end
+      std::string cname = tkx(c, 0)
+      c.p = c.p + 1
+      if is_op(c, "(") == 1:
+        c.p = c.p + 1
+        expr(c, 0)
+        expect_op(c, ")")
+      else:
+        gen(c, LOAD_CONST, NONEV)
+      end
+      Cls kc;
+      kc.name = cname;
+      c.classes.push_back(kc);
+      i64 cidx = static_cast<i64>(c.classes.size()) - 1
+      c.inclass = 1
+      c.curcls = cidx
+      c.nmeth = 0
+      parse_stmt(c, open_suite(c))
+      c.inclass = 0
+      gen(c, Q_MAKE_CLASS, cidx + c.nmeth * 16777216)
+      c.curcls = -1
+      var_ref(c, cname, 1)
+    elseif k == K_KEYWORD and w == "try":
+      c.p = c.p + 1
+      std::string excn = "$exc" + std::to_string(c.hid);
+      c.hid = c.hid + 1
+      std::vector<i64> tends;
+      i64 jtry = gen(c, Q_TRY, 0)
+      c.tdepth = c.tdepth + 1
+      parse_stmt(c, open_suite(c))
+      c.tdepth = c.tdepth - 1
+      gen(c, Q_ENDTRY, 0)
+      tends.push_back(gen(c, JUMP, 0));
+      c.code[jtry * 2 + 1] = here(c);
+      var_ref(c, excn, 1)
+      while is_kw(c, "except") == 1:
+        c.p = c.p + 1
+        i64 jnext = -1
+        if is_op(c, ":") == 0:
+          var_ref(c, excn, 0)
+          expr(c, 0)
+          gen(c, Q_EXC_MATCH, 0)
+          jnext = gen(c, POP_JUMP_IF_FALSE, 0)
+          if is_kw(c, "as") == 1:
+            c.p = c.p + 1
+            if tkk(c, 0) != K_NAME:
+              fail(c, "diharapkan nama setelah 'as'")
+            end
+            var_ref(c, excn, 0)
+            var_ref(c, tkx(c, 0), 1)
+            c.p = c.p + 1
+          end
+        end
+        parse_stmt(c, open_suite(c))
+        tends.push_back(gen(c, JUMP, 0));
+        if jnext >= 0:
+          c.code[jnext * 2 + 1] = here(c);
+        end
+      end
+      i64 jnm = gen(c, JUMP, 0)
+      range(te, 0, static_cast<i64>(tends.size())):
+        c.code[tends[te] * 2 + 1] = here(c);
+      end
+      i64 fstart = -1
+      i64 fend = -1
+      if is_kw(c, "finally") == 1:
+        c.p = c.p + 1
+        fstart = c.p
+        parse_stmt(c, open_suite(c))
+        fend = c.p
+      end
+      i64 jafter = gen(c, JUMP, 0)
+      c.code[jnm * 2 + 1] = here(c);
+      if fstart >= 0:
+        c.p = fstart
+        parse_stmt(c, open_suite(c))
+        c.p = fend
+      end
+      var_ref(c, excn, 0)
+      gen(c, Q_RAISE, 0)
+      c.code[jafter * 2 + 1] = here(c);
+    elseif k == K_KEYWORD and w == "del":
+      c.p = c.p + 1
+      if tkk(c, 0) == K_NAME and (tkk(c, 1) == K_NEWLINE or tkk(c, 1) == K_ENDMARKER):
+        std::string dnm = tkx(c, 0);
+        c.p = c.p + 1
+        gen(c, LOAD_CONST, UNDEF)
+        var_ref(c, dnm, 1)
+      else:
+        expr(c, 0)
+        if c.code[c.code.size() - 2] != Q_SUBSCR:
+          fail(c, "del hanya untuk nama atau item (a[i], d[k])")
+        end
+        c.code.pop_back();
+        c.code.pop_back();
+        gen(c, Q_DELSUBSCR, 0)
+      end
+      end_simple(c)
+    elseif k == K_KEYWORD and w == "raise":
+      c.p = c.p + 1
+      expr(c, 0)
+      gen(c, Q_RAISE, 0)
+      end_simple(c)
+    elseif k == K_KEYWORD and w == "global":
+      c.p = c.p + 1
+      loop:
+        if tkk(c, 0) != K_NAME:
+          fail(c, "diharapkan nama setelah 'global'")
+        end
+        c.gdecl.push_back(tkx(c, 0));
+        c.p = c.p + 1
+        if is_op(c, ",") == 1:
+          c.p = c.p + 1
+        else:
+          stop
+        end
+      end
+      end_simple(c)
+    elseif k == K_KEYWORD and w == "assert":
+      c.p = c.p + 1
+      expr(c, 0)
+      i64 ja = gen(c, POP_JUMP_IF_TRUE, 0)
+      gen(c, LOAD_CONST, CLSBASE + c.bclass["AssertionError"])
+      i64 an3 = 0
+      if is_op(c, ",") == 1:
+        c.p = c.p + 1
+        expr(c, 0)
+        an3 = 1
+      end
+      gen(c, CALL, an3)
+      gen(c, Q_RAISE, 0)
+      c.code[ja * 2 + 1] = here(c);
+      end_simple(c)
+    elseif k == K_KEYWORD and (w == "import" or w == "from"):
+      if c.infn == 1:
+        fail(c, "import hanya boleh di tingkat modul")
+      end
+      c.p = c.p + 1
+      std::vector<std::string> mods, bnames, bvals;
+      std::vector<i64> bkind;
+      i64 isfrom = (w == "from") ? 1 : 0
+      std::string dn;
+      loop:
+        if tkk(c, 0) != K_NAME:
+          fail(c, "diharapkan nama modul")
+        end
+        dn = tkx(c, 0);
+        c.p = c.p + 1
+        while is_op(c, ".") == 1 and tkk(c, 1) == K_NAME:
+          dn += "." + tkx(c, 1);
+          c.p = c.p + 2
+        end
+        mods.push_back(dn);
+        if isfrom == 1:
+          stop
+        end
+        if is_kw(c, "as") == 1:
+          bnames.push_back(tkx(c, 1)); bvals.push_back(dn + "."); bkind.push_back(0);
+          c.p = c.p + 2
+        else:
+          std::string top = dn.substr(0, dn.find('.'));
+          bnames.push_back(top); bvals.push_back(top + "."); bkind.push_back(0);
+        end
+        if is_op(c, ",") == 1:
+          c.p = c.p + 1
+        else:
+          stop
+        end
+      end
+      if isfrom == 1:
+        if is_kw(c, "import") == 0:
+          fail(c, "diharapkan 'import'")
+        end
+        c.p = c.p + 1
+        loop:
+          if tkk(c, 0) != K_NAME:
+            fail(c, "diharapkan nama")
+          end
+          std::string an2 = tkx(c, 0);
+          c.p = c.p + 1
+          std::string bn = an2;
+          if is_kw(c, "as") == 1:
+            bn = tkx(c, 1);
+            c.p = c.p + 2
+          end
+          bnames.push_back(bn); bvals.push_back(dn + "." + an2); bkind.push_back(1);
+          if is_op(c, ",") == 1:
+            c.p = c.p + 1
+          else:
+            stop
+          end
+        end
+      end
+      end_simple(c)
+      range(mi, 0, static_cast<i64>(mods.size())):
+        std::string full = mods[mi];
+        std::vector<std::string> parts;
+        std::stringstream mss(full);
+        std::string piece;
+        while std::getline(mss, piece, '.'):
+          parts.push_back(piece);
+        end
+        std::string part;
+        range(pi, 0, static_cast<i64>(parts.size())):
+          part = (pi == 0) ? parts[0] : part + "." + parts[pi];
+          if c.loaded.count(part) == 0:
+            c.loaded.insert(part);
+            std::string path = find_module(part);
+            if path.empty() and part == "math":
+              c.mathint = 1
+            elseif path.empty() and part == "time":
+              c.timeint = 1
+            elseif path.empty() and pi == static_cast<i64>(parts.size()) - 1:
+              rt_error("ModuleNotFoundError: tidak ada modul '" + full + "'")
+            end
+            if path.size() > 3 and path.substr(path.size() - 3) == ".so":
+              load_ext(c, part + ".", path)
+            elseif path.size() > 0:
+              std::string msrc = read_file(path);
+              oq::Array<i64> ntk;
+              oq::Array<i64> mind;
+              mind.push(0);
+              i64 terr = qy_tokenize(msrc, ntk, mind)
+              if terr != 0:
+                rt_error("SyntaxError: token tidak valid di " + path)
+              end
+              std::string osrc = c.src;
+              std::string opre = c.prefix;
+              i64 opos = c.p
+              oq::Array<i64> otk;
+              std::swap(otk, c.tk);
+              std::swap(c.tk, ntk);
+              c.src = msrc;
+              c.prefix = part + ".";
+              c.p = 0
+              parse_stmt(c, -1)
+              std::swap(c.tk, otk);
+              c.src = osrc;
+              c.prefix = opre;
+              c.p = opos
+            end
+          end
+        end
+      end
+      range(bi, 0, static_cast<i64>(bnames.size())):
+        if bkind[bi] == 0:
+          c.modal[c.prefix + bnames[bi]] = bvals[bi];
+        elseif c.mathint == 1 and bvals[bi].rfind("math.", 0) == 0:
+          c.imath[c.prefix + bnames[bi]] = bvals[bi].substr(5);
+        elseif c.timeint == 1 and bvals[bi].rfind("time.", 0) == 0:
+          c.itime[c.prefix + bnames[bi]] = bvals[bi].substr(5);
+        else:
+          c.redir[c.prefix + bnames[bi]] = bvals[bi];
+        end
+      end
+    elseif k == K_KEYWORD and w != "True" and w != "False" and w != "None" and w != "not":
+      fail(c, "keyword belum didukung: " + w)
+    elseif k == K_NAME and unpack_count(c) > 0:
+      i64 un = unpack_count(c)
+      std::vector<std::string> unames;
+      range(ui, 0, un):
+        unames.push_back(tkx(c, 0));
+        c.p = c.p + 2
+      end
+      expr_list(c)
+      gen(c, Q_UNPACK, un)
+      range(uj, 0, un):
+        var_ref(c, unames[uj], 1)
+      end
+      end_simple(c)
+    elseif k == K_NAME and tkk(c, 1) == K_OP and tkx(c, 1) == "=":
+      c.p = c.p + 2
+      expr_list(c)
+      var_ref(c, w, 1)
+      end_simple(c)
+    elseif k == K_NAME and tkk(c, 1) == K_OP and aug_op(tkx(c, 1)) >= 0:
+      i64 ab = aug_op(tkx(c, 1))
+      var_ref(c, w, 0)
+      c.p = c.p + 2
+      expr(c, 0)
+      gen(c, BINARY_OP, ab)
+      var_ref(c, w, 1)
+      end_simple(c)
+    else:
+      expr(c, 0)
+      i64 lastop = c.code[c.code.size() - 2]
+      i64 isasg = (is_op(c, "=") == 1 or (tkk(c, 0) == K_OP and aug_op(tkx(c, 0)) >= 0)) ? 1 : 0
+      if isasg == 1 and (lastop == Q_LOAD_ATTR or lastop == Q_SUBSCR):
+        i64 lastarg = c.code[c.code.size() - 1]
+        c.code.pop_back();
+        c.code.pop_back();
+        if is_op(c, "=") == 1:
+          c.p = c.p + 1
+          expr_list(c)
+          if lastop == Q_LOAD_ATTR:
+            gen(c, Q_STORE_ATTR, lastarg)
+          else:
+            gen(c, Q_STORE_SUBSCR, 0)
+          end
+        else:
+          i64 ab2 = aug_op(tkx(c, 0))
+          c.p = c.p + 1
+          if lastop == Q_LOAD_ATTR:
+            gen(c, Q_COPY, 1)
+            gen(c, Q_LOAD_ATTR, lastarg)
+            expr(c, 0)
+            gen(c, BINARY_OP, ab2)
+            gen(c, Q_STORE_ATTR, lastarg)
+          else:
+            gen(c, Q_COPY, 2)
+            gen(c, Q_COPY, 2)
+            gen(c, Q_SUBSCR, 0)
+            expr(c, 0)
+            gen(c, BINARY_OP, ab2)
+            gen(c, Q_STORE_SUBSCR, 0)
+          end
+        end
+      else:
+        gen(c, POP_TOP, 0)
+      end
+      end_simple(c)
+    end
+
+    count = count + 1
+    if limit > 0 and count >= limit and c.semi == 0:
+      stop
+    end
+  end
+  return 0
+end
+
+\\ kompilasi prelude (fungsi bawaan yang ditulis dalam Qython sendiri) sebelum program pengguna
+func(compile_prelude(Ctx& c)) -> i64:
+  std::string psrc = g_prelude;
+  oq::Array<i64> ptk;
+  oq::Array<i64> pind;
+  pind.push(0);
+  i64 perr = qy_tokenize(psrc, ptk, pind)
+  if perr != 0:
+    rt_error("prelude tidak valid")
+  end
+  std::string osrc = c.src;
+  oq::Array<i64> otk;
+  std::swap(otk, c.tk);
+  std::swap(c.tk, ptk);
+  c.src = psrc;
+  c.p = 0
+  parse_stmt(c, -1)
+  std::swap(c.tk, otk);
+  c.src = osrc;
+  c.p = 0
+  return 0
+end
+
+func(qy_compile(Ctx& c)) -> i64:
+  parse_stmt(c, -1)
+  gen(c, LOAD_CONST, NONEV)
+  gen(c, RETURN_VALUE, 0)
+  return 0
+end
+
+\\ ---- VM ----
+func(init_classes(Ctx& c)) -> i64:
+  std::vector<std::string> names = {"Exception", "ValueError", "TypeError", "ZeroDivisionError", "IndexError", "KeyError", "NameError", "AttributeError", "RuntimeError", "RecursionError", "AssertionError", "OverflowError"};
+  range(i, 0, static_cast<i64>(names.size())):
+    Cls k;
+    k.name = names[i];
+    k.base = (i == 0) ? -1 : 0;
+    c.classes.push_back(k);
+    c.bclass[names[i]] = i;
+  end
+  return 0
+end
+
+func(do_call(Ctx& c, i64 fv, i64 ntotal, i64 extra, i64 initinst)) -> i64:
+  i64 fi = fv - FNBASE
+  i64 np = c.fnargs[fi]
+  i64 nd = static_cast<i64>(c.fndef[fi].size())
+  i64 nt = ntotal
+  if nt < np and nt >= np - nd:
+    range(di, nt, np):
+      c.st.push_back(c.fndef[fi][di - (np - nd)]);
+    end
+    nt = np
+  end
+  i64 drop = nt + extra
+  if np != nt:
+    c.st.resize(c.st.size() - drop);
+    c.st.push_back(throw_err(c, "TypeError", "fungsi butuh " + std::to_string(np) + " argumen, diberikan " + std::to_string(ntotal)));
+    return 0
+  end
+  if static_cast<i64>(c.fr.size()) > 300000:
+    c.st.resize(c.st.size() - drop);
+    c.st.push_back(throw_err(c, "RecursionError", "maximum recursion depth exceeded"));
+    return 0
+  end
+  c.fr.push_back(c.pc);
+  c.fr.push_back(c.base);
+  c.fr.push_back(initinst);
+  i64 nb = static_cast<i64>(c.lc.size())
+  c.lc.resize(nb + c.fnloc[fi], UNDEF);
+  range(j, 0, nt):
+    c.lc[nb + j] = c.st[c.st.size() - nt + j];
+  end
+  c.st.resize(c.st.size() - drop);
+  c.base = nb
+  c.pc = c.fentry[fi]
+  return 0
+end
+
+\\ petakan argumen posisi + kata kunci ke daftar parameter fungsi fi (isi default bila perlu)
+func(bind_kw(Ctx& c, i64 fi, std::vector<i64>& pos, std::vector<i64>& kv, i64 names, std::vector<i64>& out)) -> i64:
+  i64 np = c.fnargs[fi]
+  out.assign(np, UNDEF);
+  if static_cast<i64>(pos.size()) > np:
+    return throw_err(c, "TypeError", "terlalu banyak argumen posisi")
+  end
+  range(i, 0, static_cast<i64>(pos.size())):
+    out[i] = pos[i];
+  end
+  range(j, 0, static_cast<i64>(kv.size())):
+    std::string kn = c.strs[c.lists[names % STRBASE][j] - STRBASE];
+    i64 idx = find_name(c.fnparams[fi], kn)
+    if idx < 0:
+      return throw_err(c, "TypeError", "argumen kata kunci tidak dikenal '" + kn + "'")
+    end
+    if out[idx] != UNDEF:
+      return throw_err(c, "TypeError", "argumen '" + kn + "' diberikan lebih dari sekali")
+    end
+    out[idx] = kv[j];
+  end
+  i64 nd = static_cast<i64>(c.fndef[fi].size())
+  range(k, 0, np):
+    if out[k] == UNDEF and k >= np - nd:
+      out[k] = c.fndef[fi][k - (np - nd)];
+    end
+    if out[k] == UNDEF:
+      return throw_err(c, "TypeError", "argumen '" + c.fnparams[fi][k] + "' belum diberikan")
+    end
+  end
+  return 0
+end
+
+func(exc_msg(Ctx& c, i64 inst)) -> strings:
+  auto it = c.insts[inst - INSBASE].attrs.find("msg");
+  if it == c.insts[inst - INSBASE].attrs.end():
+    return ""
+  end
+  return to_str(c, it->second, 0)
+end
+
+func(unwind(Ctx& c)) -> i64:
+  i64 exc = c.err
+  c.err = 0
+  if c.hs.empty():
+    std::string nm = c.classes[c.insts[exc - INSBASE].cls].name;
+    std::string ms = exc_msg(c, exc);
+    std::cout << std::flush;
+    std::cerr << nm << (ms.empty() ? std::string("") : std::string(": ") + ms) << std::endl;
+    std::exit(1);
+  end
+  Handler h = c.hs.back();
+  c.hs.pop_back();
+  c.st.resize(h.sp);
+  c.fr.resize(h.fdepth * 3);
+  c.lc.resize(h.lcsize);
+  c.base = h.base
+  c.pc = h.pc
+  c.st.push_back(exc);
+  return 0
+end
+
+func(pop_val(Ctx& c)) -> i64:
+  i64 v = c.st.back()
+  c.st.pop_back();
+  return v
+end
+
+func(qy_run(Ctx& c)) -> i64:
+  std::vector<i64> gl(c.gnames.size(), UNDEF);
+  loop:
+    i64 op = c.code[c.pc * 2]
+    i64 arg = c.code[c.pc * 2 + 1]
+    c.pc = c.pc + 1
+    if op == LOAD_CONST:
+      c.st.push_back(arg);
+    elseif op == LOAD_FAST:
+      i64 lv = c.lc[c.base + arg]
+      if lv == UNDEF:
+        lv = throw_err(c, "NameError", "variabel lokal dipakai sebelum diberi nilai")
+      end
+      c.st.push_back(lv);
+    elseif op == STORE_FAST:
+      c.lc[c.base + arg] = pop_val(c);
+    elseif op == LOAD_GLOBAL:
+      i64 gv = gl[arg]
+      if gv == UNDEF:
+        gv = throw_err(c, "NameError", "name '" + c.gnames[arg] + "' is not defined")
+      end
+      c.st.push_back(gv);
+    elseif op == STORE_GLOBAL:
+      gl[arg] = pop_val(c);
+    elseif op == BINARY_OP:
+      i64 br = pop_val(c)
+      i64 bl = pop_val(c)
+      c.st.push_back(binop(c, arg, bl, br));
+    elseif op == COMPARE_OP:
+      i64 cr = pop_val(c)
+      i64 cl = pop_val(c)
+      c.st.push_back(do_compare(c, arg, cl, cr));
+    elseif op == UNARY_NEGATIVE:
+      i64 nv = pop_val(c)
+      c.st.push_back(negate(c, nv));
+    elseif op == UNARY_NOT:
+      i64 tv = pop_val(c)
+      c.st.push_back(mkbool(1 - truthy(c, tv)));
+    elseif op == POP_TOP:
+      c.st.pop_back();
+    elseif op == POP_JUMP_IF_FALSE:
+      i64 jv = pop_val(c)
+      if truthy(c, jv) == 0:
+        c.pc = arg
+      end
+    elseif op == POP_JUMP_IF_TRUE:
+      i64 jt = pop_val(c)
+      if truthy(c, jt) == 1:
+        c.pc = arg
+      end
+    elseif op == JUMP:
+      c.pc = arg
+    elseif op == JUMP_IF_FALSE_OR_POP:
+      if truthy(c, c.st.back()) == 0:
+        c.pc = arg
+      else:
+        c.st.pop_back();
+      end
+    elseif op == JUMP_IF_TRUE_OR_POP:
+      if truthy(c, c.st.back()) == 1:
+        c.pc = arg
+      else:
+        c.st.pop_back();
+      end
+    elseif op == CALL:
+      i64 fv = c.st[c.st.size() - arg - 1]
+      i64 ft = tag_of(fv)
+      if ft == T_NAT and fv - NATBASE < static_cast<i64>(c.nat.size()):
+        i64 ni = fv - NATBASE
+        if c.nat[ni].nargs >= 0 and c.nat[ni].nargs != arg:
+          c.st.resize(c.st.size() - arg - 1);
+          c.st.push_back(throw_err(c, "TypeError", "jumlah argumen fungsi native tidak cocok"));
+        else:
+          std::vector<int64_t> av(c.st.end() - arg, c.st.end());
+          i64 nr = c.nat[ni].fn(av.data(), static_cast<int>(arg));
+          c.st.resize(c.st.size() - arg - 1);
+          c.st.push_back(nr);
+        end
+      elseif ft == T_FN:
+        do_call(c, fv, arg, 1, 0)
+      elseif ft == T_CLS:
+        i64 ci = fv - CLSBASE
+        i64 inst = new_instance(c, fv)
+        i64 isx = is_exc_cls(c, ci)
+        if isx == 1:
+          c.insts[inst - INSBASE].attrs["msg"] = newstr(c, "");
+        end
+        i64 init = find_method(c, ci, "__init__")
+        c.st[c.st.size() - arg - 1] = inst;
+        if init != 0:
+          do_call(c, init, arg + 1, 0, inst)
+        else:
+          if arg > 0:
+            if isx == 1:
+              c.insts[inst - INSBASE].attrs["msg"] = c.st[c.st.size() - arg];
+            else:
+              throw_err(c, "TypeError", "class sem __init__ tidak menerima argumen")
+            end
+          end
+          c.st.resize(c.st.size() - arg);
+        end
+      else:
+        c.st.resize(c.st.size() - arg - 1);
+        c.st.push_back(throw_err(c, "TypeError", "objek tidak bisa dipanggil"));
+      end
+    elseif op == Q_CALL_METHOD:
+      i64 mn = arg / 64
+      i64 mnn = arg % 64
+      i64 mo = c.st[c.st.size() - mnn - 1]
+      std::string mname = c.strs[mn];
+      if tag_of(mo) == T_INS:
+        i64 mf = find_method(c, c.insts[mo - INSBASE].cls, mname)
+        if mf != 0:
+          do_call(c, mf, mnn + 1, 0, 0)
+        else:
+          c.st.resize(c.st.size() - mnn - 1);
+          c.st.push_back(throw_err(c, "AttributeError", "objek tidak punya metode '" + mname + "'"));
+        end
+      else:
+        std::vector<i64> mav(c.st.end() - mnn, c.st.end());
+        c.st.resize(c.st.size() - mnn - 1);
+        c.st.push_back(call_method(c, mo, mname, mav));
+      end
+    elseif op == Q_CALL_SUPER:
+      i64 sn = arg / 64
+      i64 snn = arg % 64
+      i64 scls = c.st[c.st.size() - snn - 2]
+      std::string sname = c.strs[sn];
+      i64 sb = c.classes[scls - CLSBASE].base
+      i64 sf = (sb >= 0) ? find_method(c, sb, sname) : 0
+      if sf != 0:
+        c.st.erase(c.st.begin() + (c.st.size() - snn - 2));
+        do_call(c, sf, snn + 1, 0, 0)
+      else:
+        if sname == "__init__" and sb >= 0 and is_exc_cls(c, sb) == 1 and snn >= 1:
+          i64 sself = c.st[c.st.size() - snn - 1]
+          c.insts[sself - INSBASE].attrs["msg"] = c.st[c.st.size() - snn];
+        end
+        c.st.resize(c.st.size() - snn - 2);
+        c.st.push_back(NONEV);
+      end
+    elseif op == RETURN_VALUE:
+      i64 rv = pop_val(c)
+      if c.fr.empty():
+        return 0
+      end
+      i64 initi = c.fr.back()
+      c.fr.pop_back();
+      i64 ob = c.fr.back()
+      c.fr.pop_back();
+      i64 rpc = c.fr.back()
+      c.fr.pop_back();
+      c.lc.resize(c.base);
+      c.base = ob
+      c.pc = rpc
+      while c.hs.empty() == false and c.hs.back().fdepth > static_cast<i64>(c.fr.size() / 3):
+        c.hs.pop_back();
+      end
+      c.st.push_back((initi != 0) ? initi : rv);
+    elseif op == PRINT:
+      std::vector<i64> pv(c.st.end() - arg, c.st.end());
+      c.st.resize(c.st.size() - arg);
+      range(pi, 0, arg):
+        if pi > 0:
+          std::cout << ' ';
+        end
+        std::cout << to_str(c, pv[pi], 0);
+      end
+      std::cout << '\n';
+      c.st.push_back(NONEV);
+    elseif op == Q_BUILD_LIST or op == Q_BUILD_TUPLE:
+      i64 bh = new_seq(c, (op == Q_BUILD_LIST) ? T_LST : T_TUP)
+      std::vector<i64> btmp(c.st.end() - arg, c.st.end());
+      c.st.resize(c.st.size() - arg);
+      c.lists[bh % STRBASE] = btmp;
+      c.st.push_back(bh);
+    elseif op == Q_BUILD_DICT:
+      Dict dd;
+      std::vector<i64> kv(c.st.end() - 2 * arg, c.st.end());
+      c.st.resize(c.st.size() - 2 * arg);
+      range(di, 0, arg):
+        dict_set(dd, kv[2 * di], kv[2 * di + 1])
+      end
+      c.dicts.push_back(dd);
+      c.st.push_back(DCTBASE + static_cast<i64>(c.dicts.size()) - 1);
+    elseif op == Q_SUBSCR:
+      i64 sk = pop_val(c)
+      i64 so = pop_val(c)
+      c.st.push_back(qsubscr(c, so, sk));
+    elseif op == Q_STORE_SUBSCR:
+      i64 xv = pop_val(c)
+      i64 xk = pop_val(c)
+      i64 xo = pop_val(c)
+      qstore(c, xo, xk, xv)
+    elseif op == Q_SLICE:
+      i64 lb = pop_val(c)
+      i64 la = pop_val(c)
+      i64 lo2 = pop_val(c)
+      c.st.push_back(qslice(c, lo2, la, lb));
+    elseif op == Q_LOAD_ATTR:
+      i64 ao = pop_val(c)
+      std::string an = c.strs[arg];
+      i64 res = NONEV
+      if tag_of(ao) == T_INS:
+        auto ait = c.insts[ao - INSBASE].attrs.find(an);
+        if ait != c.insts[ao - INSBASE].attrs.end():
+          res = ait->second
+        else:
+          res = throw_err(c, "AttributeError", "objek tidak punya atribut '" + an + "'")
+        end
+      else:
+        res = throw_err(c, "AttributeError", "objek tidak punya atribut '" + an + "'")
+      end
+      c.st.push_back(res);
+    elseif op == Q_STORE_ATTR:
+      i64 sv = pop_val(c)
+      i64 so2 = pop_val(c)
+      if tag_of(so2) == T_INS:
+        c.insts[so2 - INSBASE].attrs[c.strs[arg]] = sv;
+      else:
+        throw_err(c, "AttributeError", "objek tidak bisa diberi atribut")
+      end
+    elseif op == Q_BUILTIN:
+      i64 bn = arg % 64
+      std::vector<i64> bav(c.st.end() - bn, c.st.end());
+      c.st.resize(c.st.size() - bn);
+      c.st.push_back(call_builtin(c, arg / 64, bav));
+    elseif op == Q_FORMAT:
+      i64 fs = pop_val(c)
+      i64 fv2 = pop_val(c)
+      c.st.push_back(newstr(c, format_value(c, fv2, (fs == NONEV) ? std::string("") : c.strs[fs - STRBASE])));
+    elseif op == Q_BUILD_STR:
+      std::vector<i64> sv2(c.st.end() - arg, c.st.end());
+      c.st.resize(c.st.size() - arg);
+      std::string so3;
+      range(si, 0, arg):
+        so3 += c.strs[sv2[si] - STRBASE];
+      end
+      c.st.push_back(newstr(c, so3));
+    elseif op == Q_CONTAINS:
+      i64 box = pop_val(c)
+      i64 item = pop_val(c)
+      i64 qr = qin(c, item, box)
+      c.st.push_back(mkbool((arg == 1) ? 1 - qr : qr));
+    elseif op == Q_IS:
+      i64 ib = pop_val(c)
+      i64 ia = pop_val(c)
+      i64 same = (ia == ib) ? 1 : 0
+      c.st.push_back(mkbool((arg == 1) ? 1 - same : same));
+    elseif op == Q_COPY:
+      c.st.push_back(c.st[c.st.size() - arg]);
+    elseif op == Q_UNPACK:
+      i64 uv = pop_val(c)
+      if is_seq(uv) == 0 or static_cast<i64>(c.lists[uv % STRBASE].size()) != arg:
+        throw_err(c, "ValueError", "jumlah nilai untuk unpack tidak cocok")
+      else:
+        range(ui, arg - 1, -1, -1):
+          c.st.push_back(c.lists[uv % STRBASE][ui]);
+        end
+      end
+    elseif op == Q_ITER:
+      i64 iv = pop_val(c)
+      c.st.push_back(qiter(c, iv));
+    elseif op == Q_LEN:
+      i64 lv2 = pop_val(c)
+      c.st.push_back(qlen(c, lv2));
+    elseif op == Q_TRY:
+      c.hs.push_back(Handler{arg, static_cast<i64>(c.st.size()), static_cast<i64>(c.fr.size() / 3), c.base, static_cast<i64>(c.lc.size())});
+    elseif op == Q_ENDTRY:
+      if c.hs.empty() == false:
+        c.hs.pop_back();
+      end
+    elseif op == Q_RAISE:
+      i64 ev = pop_val(c)
+      i64 et = tag_of(ev)
+      if et == T_CLS and is_exc_cls(c, ev - CLSBASE) == 1:
+        i64 ninst = new_instance(c, ev)
+        c.insts[ninst - INSBASE].attrs["msg"] = newstr(c, "");
+        c.err = ninst
+      elseif et == T_INS and is_exc_cls(c, c.insts[ev - INSBASE].cls) == 1:
+        c.err = ev
+      else:
+        throw_err(c, "TypeError", "yang di-raise harus turunan Exception")
+      end
+    elseif op == Q_EXC_MATCH:
+      i64 mcls = pop_val(c)
+      i64 mexc = pop_val(c)
+      i64 ok = 0
+      i64 ec = c.insts[mexc - INSBASE].cls
+      i64 mt = tag_of(mcls)
+      if mt == T_CLS:
+        ok = is_sub(c, ec, mcls - CLSBASE)
+      elseif mt == T_TUP:
+        range(mj, 0, static_cast<i64>(c.lists[mcls % STRBASE].size())):
+          i64 el = c.lists[mcls % STRBASE][mj]
+          if tag_of(el) == T_CLS and is_sub(c, ec, el - CLSBASE) == 1:
+            ok = 1
+          end
+        end
+      else:
+        throw_err(c, "TypeError", "except butuh class exception")
+      end
+      c.st.push_back(mkbool(ok));
+    elseif op == Q_MAKE_CLASS:
+      i64 mci = arg % 16777216
+      i64 mnm = arg / 16777216
+      std::vector<i64> mtmp(c.st.end() - 2 * mnm, c.st.end());
+      c.st.resize(c.st.size() - 2 * mnm);
+      i64 bv = pop_val(c)
+      c.classes[mci].base = (bv == NONEV) ? -1 : bv - CLSBASE;
+      range(mk, 0, mnm):
+        c.classes[mci].methods[c.strs[mtmp[2 * mk] - STRBASE]] = mtmp[2 * mk + 1];
+      end
+      c.st.push_back(CLSBASE + mci);
+    elseif op == Q_CALLKW or op == Q_CALLMKW:
+      i64 knames = pop_val(c)
+      i64 nkw = arg % 64
+      i64 rest = arg / 64
+      i64 npos = (op == Q_CALLKW) ? rest : rest % 64
+      std::vector<i64> kvv(c.st.end() - nkw, c.st.end());
+      c.st.resize(c.st.size() - nkw);
+      std::vector<i64> kpos(c.st.end() - npos, c.st.end());
+      c.st.resize(c.st.size() - npos);
+      i64 kcallee = pop_val(c)
+      i64 target = 0
+      i64 kinit = 0
+      if op == Q_CALLMKW:
+        std::string kmname = c.strs[rest / 64];
+        kpos.insert(kpos.begin(), kcallee);
+        if tag_of(kcallee) == T_INS:
+          target = find_method(c, c.insts[kcallee - INSBASE].cls, kmname)
+        end
+        if target == 0:
+          throw_err(c, "AttributeError", "metode '" + kmname + "' tidak ada atau tidak menerima argumen kata kunci")
+        end
+      elseif tag_of(kcallee) == T_FN:
+        target = kcallee
+      elseif tag_of(kcallee) == T_CLS:
+        i64 kci = kcallee - CLSBASE
+        i64 kinst = new_instance(c, kcallee)
+        if is_exc_cls(c, kci) == 1:
+          c.insts[kinst - INSBASE].attrs["msg"] = newstr(c, "");
+        end
+        target = find_method(c, kci, "__init__")
+        kpos.insert(kpos.begin(), kinst);
+        kinit = kinst
+        if target == 0:
+          throw_err(c, "TypeError", "class tidak punya __init__ untuk argumen kata kunci")
+        end
+      else:
+        throw_err(c, "TypeError", "objek tidak bisa dipanggil")
+      end
+      if target == 0 or c.err != 0:
+        c.st.push_back(NONEV);
+      else:
+        std::vector<i64> kout;
+        bind_kw(c, target - FNBASE, kpos, kvv, knames, kout)
+        if c.err != 0:
+          c.st.push_back(NONEV);
+        else:
+          range(koi, 0, static_cast<i64>(kout.size())):
+            c.st.push_back(kout[koi]);
+          end
+          do_call(c, target, static_cast<i64>(kout.size()), 0, kinit)
+        end
+      end
+    elseif op == Q_PRINT_KW:
+      i64 pnames = pop_val(c)
+      i64 pnkw = arg % 64
+      i64 pn = arg / 64
+      std::vector<i64> pkv(c.st.end() - pnkw, c.st.end());
+      c.st.resize(c.st.size() - pnkw);
+      std::vector<i64> pargs(c.st.end() - pn, c.st.end());
+      c.st.resize(c.st.size() - pn);
+      std::string psep = " ";
+      std::string pend = "\n";
+      range(pk, 0, pnkw):
+        std::string pkn = c.strs[c.lists[pnames % STRBASE][pk] - STRBASE];
+        i64 pv2 = pkv[pk]
+        if pv2 != NONEV and tag_of(pv2) != T_STR:
+          throw_err(c, "TypeError", "sep/end harus string atau None")
+        elseif pkn == "sep":
+          psep = (pv2 == NONEV) ? std::string(" ") : c.strs[pv2 - STRBASE];
+        elseif pkn == "end":
+          pend = (pv2 == NONEV) ? std::string("\n") : c.strs[pv2 - STRBASE];
+        else:
+          throw_err(c, "TypeError", "print() tidak punya argumen '" + pkn + "'")
+        end
+      end
+      if c.err == 0:
+        range(pj, 0, pn):
+          if pj > 0:
+            std::cout << psep;
+          end
+          std::cout << to_str(c, pargs[pj], 0);
+        end
+        std::cout << pend;
+      end
+      c.st.push_back(NONEV);
+    elseif op == Q_LIST_APPEND:
+      i64 lav = pop_val(c)
+      i64 lal = pop_val(c)
+      c.lists[lal % STRBASE].push_back(lav);
+    elseif op == Q_DICT_SET:
+      i64 dsv = pop_val(c)
+      i64 dsk = pop_val(c)
+      i64 dsd = pop_val(c)
+      dict_set(c.dicts[dsd % STRBASE], dsk, dsv)
+    elseif op == Q_DELSUBSCR:
+      i64 dk = pop_val(c)
+      i64 dobj = pop_val(c)
+      qdel(c, dobj, dk)
+    else:
+      rt_error("opcode tidak dikenal")
+    end
+    if c.err != 0:
+      unwind(c)
+    end
+  end
+end

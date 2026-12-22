@@ -1,0 +1,10 @@
+import mathx
+import shapes.area as ar
+from fastmath import add3, gcd, shout
+import fastmath as fm
+import cppext
+print(mathx.square(7), mathx.PI3)
+print(ar.rect(2, 3))
+print(add3(1, 2, 3), gcd(48, 18), fm.gcd(100, 75))
+print(shout("halo"))
+print(cppext.fib_native(20))

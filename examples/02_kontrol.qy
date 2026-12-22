@@ -1,0 +1,30 @@
+# if/elif/else, for, while, break, continue, ekspresi kondisi
+nilai = 85
+if nilai >= 90:
+    print("A")
+elif nilai >= 80:
+    print("B")
+else:
+    print("C")
+
+total = 0
+for i in range(1, 6):
+    total += i
+print("jumlah 1..5 =", total)
+
+n = 10
+while n > 0:
+    n -= 3
+print("sisa", n)
+
+for i in range(10):
+    if i == 2:
+        continue
+    if i == 5:
+        break
+    print("i =", i)
+
+for j in range(10, 0, -4):
+    print(j)
+hasil = "genap" if total % 2 == 0 else "ganjil"
+print(hasil)

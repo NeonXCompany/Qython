@@ -1,0 +1,458 @@
+\\ DIHASILKAN oleh gen_tokens.py dari Parser/token.c CPython. Jangan diedit manual.
+
+const var TK_ENDMARKER = 0
+set(TK_ENDMARKER == i64) = true
+const var TK_NAME = 1
+set(TK_NAME == i64) = true
+const var TK_NUMBER = 2
+set(TK_NUMBER == i64) = true
+const var TK_STRING = 3
+set(TK_STRING == i64) = true
+const var TK_NEWLINE = 4
+set(TK_NEWLINE == i64) = true
+const var TK_INDENT = 5
+set(TK_INDENT == i64) = true
+const var TK_DEDENT = 6
+set(TK_DEDENT == i64) = true
+const var TK_LPAR = 7
+set(TK_LPAR == i64) = true
+const var TK_RPAR = 8
+set(TK_RPAR == i64) = true
+const var TK_LSQB = 9
+set(TK_LSQB == i64) = true
+const var TK_RSQB = 10
+set(TK_RSQB == i64) = true
+const var TK_COLON = 11
+set(TK_COLON == i64) = true
+const var TK_COMMA = 12
+set(TK_COMMA == i64) = true
+const var TK_SEMI = 13
+set(TK_SEMI == i64) = true
+const var TK_PLUS = 14
+set(TK_PLUS == i64) = true
+const var TK_MINUS = 15
+set(TK_MINUS == i64) = true
+const var TK_STAR = 16
+set(TK_STAR == i64) = true
+const var TK_SLASH = 17
+set(TK_SLASH == i64) = true
+const var TK_VBAR = 18
+set(TK_VBAR == i64) = true
+const var TK_AMPER = 19
+set(TK_AMPER == i64) = true
+const var TK_LESS = 20
+set(TK_LESS == i64) = true
+const var TK_GREATER = 21
+set(TK_GREATER == i64) = true
+const var TK_EQUAL = 22
+set(TK_EQUAL == i64) = true
+const var TK_DOT = 23
+set(TK_DOT == i64) = true
+const var TK_PERCENT = 24
+set(TK_PERCENT == i64) = true
+const var TK_LBRACE = 25
+set(TK_LBRACE == i64) = true
+const var TK_RBRACE = 26
+set(TK_RBRACE == i64) = true
+const var TK_EQEQUAL = 27
+set(TK_EQEQUAL == i64) = true
+const var TK_NOTEQUAL = 28
+set(TK_NOTEQUAL == i64) = true
+const var TK_LESSEQUAL = 29
+set(TK_LESSEQUAL == i64) = true
+const var TK_GREATEREQUAL = 30
+set(TK_GREATEREQUAL == i64) = true
+const var TK_TILDE = 31
+set(TK_TILDE == i64) = true
+const var TK_CIRCUMFLEX = 32
+set(TK_CIRCUMFLEX == i64) = true
+const var TK_LEFTSHIFT = 33
+set(TK_LEFTSHIFT == i64) = true
+const var TK_RIGHTSHIFT = 34
+set(TK_RIGHTSHIFT == i64) = true
+const var TK_DOUBLESTAR = 35
+set(TK_DOUBLESTAR == i64) = true
+const var TK_PLUSEQUAL = 36
+set(TK_PLUSEQUAL == i64) = true
+const var TK_MINEQUAL = 37
+set(TK_MINEQUAL == i64) = true
+const var TK_STAREQUAL = 38
+set(TK_STAREQUAL == i64) = true
+const var TK_SLASHEQUAL = 39
+set(TK_SLASHEQUAL == i64) = true
+const var TK_PERCENTEQUAL = 40
+set(TK_PERCENTEQUAL == i64) = true
+const var TK_AMPEREQUAL = 41
+set(TK_AMPEREQUAL == i64) = true
+const var TK_VBAREQUAL = 42
+set(TK_VBAREQUAL == i64) = true
+const var TK_CIRCUMFLEXEQUAL = 43
+set(TK_CIRCUMFLEXEQUAL == i64) = true
+const var TK_LEFTSHIFTEQUAL = 44
+set(TK_LEFTSHIFTEQUAL == i64) = true
+const var TK_RIGHTSHIFTEQUAL = 45
+set(TK_RIGHTSHIFTEQUAL == i64) = true
+const var TK_DOUBLESTAREQUAL = 46
+set(TK_DOUBLESTAREQUAL == i64) = true
+const var TK_DOUBLESLASH = 47
+set(TK_DOUBLESLASH == i64) = true
+const var TK_DOUBLESLASHEQUAL = 48
+set(TK_DOUBLESLASHEQUAL == i64) = true
+const var TK_AT = 49
+set(TK_AT == i64) = true
+const var TK_ATEQUAL = 50
+set(TK_ATEQUAL == i64) = true
+const var TK_RARROW = 51
+set(TK_RARROW == i64) = true
+const var TK_ELLIPSIS = 52
+set(TK_ELLIPSIS == i64) = true
+const var TK_COLONEQUAL = 53
+set(TK_COLONEQUAL == i64) = true
+const var TK_EXCLAMATION = 54
+set(TK_EXCLAMATION == i64) = true
+const var TK_COALESCE = 55
+set(TK_COALESCE == i64) = true
+const var TK_OP = 56
+set(TK_OP == i64) = true
+const var TK_TYPE_IGNORE = 57
+set(TK_TYPE_IGNORE == i64) = true
+const var TK_TYPE_COMMENT = 58
+set(TK_TYPE_COMMENT == i64) = true
+const var TK_SOFT_KEYWORD = 59
+set(TK_SOFT_KEYWORD == i64) = true
+const var TK_FSTRING_START = 60
+set(TK_FSTRING_START == i64) = true
+const var TK_FSTRING_MIDDLE = 61
+set(TK_FSTRING_MIDDLE == i64) = true
+const var TK_FSTRING_END = 62
+set(TK_FSTRING_END == i64) = true
+const var TK_TSTRING_START = 63
+set(TK_TSTRING_START == i64) = true
+const var TK_TSTRING_MIDDLE = 64
+set(TK_TSTRING_MIDDLE == i64) = true
+const var TK_TSTRING_END = 65
+set(TK_TSTRING_END == i64) = true
+const var TK_COMMENT = 66
+set(TK_COMMENT == i64) = true
+const var TK_NL = 67
+set(TK_NL == i64) = true
+const var TK_ERRORTOKEN = 68
+set(TK_ERRORTOKEN == i64) = true
+const var TK_ENCODING = 69
+set(TK_ENCODING == i64) = true
+const var TK_N_TOKENS = 70
+set(TK_N_TOKENS == i64) = true
+
+func(tok_name(i64 t)) -> strings:
+  when t:
+    is 0:
+      return "ENDMARKER"
+    is 1:
+      return "NAME"
+    is 2:
+      return "NUMBER"
+    is 3:
+      return "STRING"
+    is 4:
+      return "NEWLINE"
+    is 5:
+      return "INDENT"
+    is 6:
+      return "DEDENT"
+    is 7:
+      return "LPAR"
+    is 8:
+      return "RPAR"
+    is 9:
+      return "LSQB"
+    is 10:
+      return "RSQB"
+    is 11:
+      return "COLON"
+    is 12:
+      return "COMMA"
+    is 13:
+      return "SEMI"
+    is 14:
+      return "PLUS"
+    is 15:
+      return "MINUS"
+    is 16:
+      return "STAR"
+    is 17:
+      return "SLASH"
+    is 18:
+      return "VBAR"
+    is 19:
+      return "AMPER"
+    is 20:
+      return "LESS"
+    is 21:
+      return "GREATER"
+    is 22:
+      return "EQUAL"
+    is 23:
+      return "DOT"
+    is 24:
+      return "PERCENT"
+    is 25:
+      return "LBRACE"
+    is 26:
+      return "RBRACE"
+    is 27:
+      return "EQEQUAL"
+    is 28:
+      return "NOTEQUAL"
+    is 29:
+      return "LESSEQUAL"
+    is 30:
+      return "GREATEREQUAL"
+    is 31:
+      return "TILDE"
+    is 32:
+      return "CIRCUMFLEX"
+    is 33:
+      return "LEFTSHIFT"
+    is 34:
+      return "RIGHTSHIFT"
+    is 35:
+      return "DOUBLESTAR"
+    is 36:
+      return "PLUSEQUAL"
+    is 37:
+      return "MINEQUAL"
+    is 38:
+      return "STAREQUAL"
+    is 39:
+      return "SLASHEQUAL"
+    is 40:
+      return "PERCENTEQUAL"
+    is 41:
+      return "AMPEREQUAL"
+    is 42:
+      return "VBAREQUAL"
+    is 43:
+      return "CIRCUMFLEXEQUAL"
+    is 44:
+      return "LEFTSHIFTEQUAL"
+    is 45:
+      return "RIGHTSHIFTEQUAL"
+    is 46:
+      return "DOUBLESTAREQUAL"
+    is 47:
+      return "DOUBLESLASH"
+    is 48:
+      return "DOUBLESLASHEQUAL"
+    is 49:
+      return "AT"
+    is 50:
+      return "ATEQUAL"
+    is 51:
+      return "RARROW"
+    is 52:
+      return "ELLIPSIS"
+    is 53:
+      return "COLONEQUAL"
+    is 54:
+      return "EXCLAMATION"
+    is 55:
+      return "COALESCE"
+    is 56:
+      return "OP"
+    is 57:
+      return "TYPE_IGNORE"
+    is 58:
+      return "TYPE_COMMENT"
+    is 59:
+      return "SOFT_KEYWORD"
+    is 60:
+      return "FSTRING_START"
+    is 61:
+      return "FSTRING_MIDDLE"
+    is 62:
+      return "FSTRING_END"
+    is 63:
+      return "TSTRING_START"
+    is 64:
+      return "TSTRING_MIDDLE"
+    is 65:
+      return "TSTRING_END"
+    is 66:
+      return "COMMENT"
+    is 67:
+      return "NL"
+    is 68:
+      return "ERRORTOKEN"
+    is 69:
+      return "ENCODING"
+    is 70:
+      return "N_TOKENS"
+    else:
+      return "?"
+  end
+end
+
+func(tok_one(i64 c)) -> i64:
+  if c == '!':
+    return TK_EXCLAMATION
+  end
+  if c == '%':
+    return TK_PERCENT
+  end
+  if c == '&':
+    return TK_AMPER
+  end
+  if c == '(':
+    return TK_LPAR
+  end
+  if c == ')':
+    return TK_RPAR
+  end
+  if c == '*':
+    return TK_STAR
+  end
+  if c == '+':
+    return TK_PLUS
+  end
+  if c == ',':
+    return TK_COMMA
+  end
+  if c == '-':
+    return TK_MINUS
+  end
+  if c == '.':
+    return TK_DOT
+  end
+  if c == '/':
+    return TK_SLASH
+  end
+  if c == ':':
+    return TK_COLON
+  end
+  if c == ';':
+    return TK_SEMI
+  end
+  if c == '<':
+    return TK_LESS
+  end
+  if c == '=':
+    return TK_EQUAL
+  end
+  if c == '>':
+    return TK_GREATER
+  end
+  if c == '@':
+    return TK_AT
+  end
+  if c == '[':
+    return TK_LSQB
+  end
+  if c == ']':
+    return TK_RSQB
+  end
+  if c == '^':
+    return TK_CIRCUMFLEX
+  end
+  if c == '{':
+    return TK_LBRACE
+  end
+  if c == '|':
+    return TK_VBAR
+  end
+  if c == '}':
+    return TK_RBRACE
+  end
+  if c == '~':
+    return TK_TILDE
+  end
+  return TK_OP
+end
+
+func(tok_two(i64 c1, i64 c2, i64 barry)) -> i64:
+  if c1 == '!' and c2 == '=':
+    return TK_NOTEQUAL
+  end
+  if c1 == '%' and c2 == '=':
+    return TK_PERCENTEQUAL
+  end
+  if c1 == '&' and c2 == '=':
+    return TK_AMPEREQUAL
+  end
+  if c1 == '*' and c2 == '*':
+    return TK_DOUBLESTAR
+  end
+  if c1 == '*' and c2 == '=':
+    return TK_STAREQUAL
+  end
+  if c1 == '+' and c2 == '=':
+    return TK_PLUSEQUAL
+  end
+  if c1 == '-' and c2 == '=':
+    return TK_MINEQUAL
+  end
+  if c1 == '-' and c2 == '>':
+    return TK_RARROW
+  end
+  if c1 == '/' and c2 == '/':
+    return TK_DOUBLESLASH
+  end
+  if c1 == '/' and c2 == '=':
+    return TK_SLASHEQUAL
+  end
+  if c1 == ':' and c2 == '=':
+    return TK_COLONEQUAL
+  end
+  if c1 == '<' and c2 == '<':
+    return TK_LEFTSHIFT
+  end
+  if c1 == '<' and c2 == '=':
+    return TK_LESSEQUAL
+  end
+  if c1 == '<' and c2 == '>':
+    if barry != 0:
+      return TK_NOTEQUAL
+    end
+    return TK_OP
+  end
+  if c1 == '=' and c2 == '=':
+    return TK_EQEQUAL
+  end
+  if c1 == '>' and c2 == '=':
+    return TK_GREATEREQUAL
+  end
+  if c1 == '>' and c2 == '>':
+    return TK_RIGHTSHIFT
+  end
+  if c1 == '?' and c2 == '?':
+    return TK_COALESCE
+  end
+  if c1 == '@' and c2 == '=':
+    return TK_ATEQUAL
+  end
+  if c1 == '^' and c2 == '=':
+    return TK_CIRCUMFLEXEQUAL
+  end
+  if c1 == '|' and c2 == '=':
+    return TK_VBAREQUAL
+  end
+  return TK_OP
+end
+
+func(tok_three(i64 c1, i64 c2, i64 c3)) -> i64:
+  if c1 == '*' and c2 == '*' and c3 == '=':
+    return TK_DOUBLESTAREQUAL
+  end
+  if c1 == '.' and c2 == '.' and c3 == '.':
+    return TK_ELLIPSIS
+  end
+  if c1 == '/' and c2 == '/' and c3 == '=':
+    return TK_DOUBLESLASHEQUAL
+  end
+  if c1 == '<' and c2 == '<' and c3 == '=':
+    return TK_LEFTSHIFTEQUAL
+  end
+  if c1 == '>' and c2 == '>' and c3 == '=':
+    return TK_RIGHTSHIFTEQUAL
+  end
+  return TK_OP
+end

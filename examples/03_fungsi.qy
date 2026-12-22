@@ -1,0 +1,31 @@
+# fungsi, rekursi, global, mengembalikan beberapa nilai
+def kuadrat(x):
+    return x * x
+
+def faktorial(n):
+    if n <= 1:
+        return 1
+    return n * faktorial(n - 1)
+
+def fib(n):
+    a, b = 0, 1
+    for _ in range(n):
+        a, b = b, a + b
+    return a
+
+hitung = 0
+def tambah():
+    global hitung
+    hitung += 1
+
+def minmax(data):
+    return min(data), max(data)
+
+print(kuadrat(7))
+print(faktorial(10), faktorial(15))
+print(fib(10), fib(30))
+tambah()
+tambah()
+print("hitung =", hitung)
+lo, hi = minmax([4, 9, 1, 7])
+print(lo, hi)

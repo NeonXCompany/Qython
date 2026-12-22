@@ -1,0 +1,98 @@
+# Prelude Qython: fungsi bawaan yang ditulis dalam Qython sendiri.
+# Setelah mengubah file ini jalankan: python3 gen_prelude.py   (menyalin isinya ke qython.obq)
+
+def enumerate(data, start=0):
+    out = []
+    i = start
+    for x in data:
+        out.append((i, x))
+        i += 1
+    return out
+
+def zip(a, b, c=None):
+    out = []
+    n = min(len(a), len(b))
+    if c is not None:
+        n = min(n, len(c))
+    for i in range(n):
+        if c is None:
+            out.append((a[i], b[i]))
+        else:
+            out.append((a[i], b[i], c[i]))
+    return out
+
+def any(data):
+    for x in data:
+        if x:
+            return True
+    return False
+
+def all(data):
+    for x in data:
+        if not x:
+            return False
+    return True
+
+def reversed(data):
+    out = list(data)
+    out.reverse()
+    return out
+
+def map(f, data):
+    out = []
+    for x in data:
+        out.append(f(x))
+    return out
+
+def filter(f, data):
+    out = []
+    for x in data:
+        if f is None:
+            if x:
+                out.append(x)
+        elif f(x):
+            out.append(x)
+    return out
+
+def _merge(ks, a, b, rev):
+    out = []
+    i = 0
+    j = 0
+    while i < len(a) and j < len(b):
+        ambil_b = (ks[b[j]] > ks[a[i]]) if rev else (ks[b[j]] < ks[a[i]])
+        if ambil_b:
+            out.append(b[j])
+            j += 1
+        else:
+            out.append(a[i])
+            i += 1
+    while i < len(a):
+        out.append(a[i])
+        i += 1
+    while j < len(b):
+        out.append(b[j])
+        j += 1
+    return out
+
+def _msort(ks, idx, rev):
+    if len(idx) <= 1:
+        return idx
+    mid = len(idx) // 2
+    return _merge(ks, _msort(ks, idx[:mid], rev), _msort(ks, idx[mid:], rev), rev)
+
+def sorted(data, key=None, reverse=False):
+    items = list(data)
+    if key is None and not reverse:
+        items.sort()
+        return items
+    ks = []
+    for x in items:
+        if key is None:
+            ks.append(x)
+        else:
+            ks.append(key(x))
+    order = _msort(ks, list(range(len(items))), reverse)
+    out = []
+    for i in order:
+        out.append(items[i])
+    return out

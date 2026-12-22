@@ -1,0 +1,43 @@
+print([[i * j for j in range(3)] for i in range(3)])
+print([(k, v) for k, v in {"a": 1, "b": 2}.items() if v > 1])
+print({x: x * x for x in range(4) if x != 2})
+print([c for c in "halo" if c != "l"], [x + y for x in [1, 2] for y in [10, 20]])
+def tambah(x, acc=[]):
+    acc.append(x)
+    return acc
+print(tambah(1), tambah(2), tambah(3, []))
+class Titik:
+    def __init__(self, x=0, y=0):
+        self.x = x
+        self.y = y
+    def geser(self, dx=1, dy=1):
+        return Titik(self.x + dx, self.y + dy)
+    def teks(self):
+        return f"({self.x}, {self.y})"
+print(Titik().teks(), Titik(y=5).teks(), Titik(2, 3).geser(dy=10).teks(), Titik(1, 1).geser().teks())
+print(sorted([(2, "b"), (1, "z"), (2, "a")]), max([(1, 5), (1, 7), (0, 9)]), min([[3, 1], [2, 9]]))
+print(sorted([3, 1, 2], key=lambda v: -v), sorted(["b", "a", "c"], reverse=True))
+print(sorted([("x", 1), ("y", 1), ("z", 0)], key=lambda p: p[1], reverse=True))
+v = 10
+v /= 4
+v *= 2
+print(v)
+import math
+print(math.log(8, 2), math.sin(0), math.cos(0), math.sqrt(2) ** 2 > 1.99)
+print("x", "y", sep="")
+print("tanpa newline", end="")
+print(" lalu newline")
+print(list(zip([1, 2, 3], "abc", [True, False, None])), list(enumerate("ab", start=5)))
+for i in range(4):
+    if i == 1:
+        continue
+    print("i", i)
+else:
+    print("selesai", i)
+f = lambda a, b=2: a * b
+print(f(3), f(3, 4), list(map(f, [1, 2])))
+def faktor(n, hasil=1):
+    if n <= 1:
+        return hasil
+    return faktor(n - 1, hasil * n)
+print(faktor(10))

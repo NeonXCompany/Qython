@@ -1,0 +1,197 @@
+#include<stdio.h>
+#include<iostream>
+#include<iterator>
+#include<vector>
+#include<string>
+#include<map>
+#include<set>
+#include<fstream>
+#include<sstream>
+#include<filesystem>
+#include<algorithm>
+#include<cstdlib>
+#include<cstdint>
+#include<bit>
+#include<utility>
+#include<chrono>
+#include<thread>
+#include<ctime>
+#include<time.h>
+#include<cctype>
+#include<cmath>
+#include<charconv>
+#include<dlfcn.h>
+#include<unistd.h>
+struct Dict { std::vector<i64> keys, vals; std::map<i64, i64> idx; };
+struct Cls { std::string name; i64 base = -1; std::map<std::string, i64> methods; };
+struct Inst { i64 cls = 0; std::map<std::string, i64> attrs; };
+struct Handler { i64 pc, sp, fdepth, base, lcsize; };
+struct QyFunc { const char* name; int64_t (*fn)(const int64_t*, int); int nargs; };
+struct QyHost { int64_t (*str_new)(const char*); const char* (*str_get)(int64_t); };
+struct QyNative { std::string name; int64_t (*fn)(const int64_t*, int); int nargs; };
+struct Ctx { std::string src; oq::Array<i64> tk; i64 p = 0; std::vector<i64> code; std::vector<std::string> strs, gnames, lnames, gdecl; i64 semi = 0, infn = 0, hid = 0, inclass = 0, curcls = -1, nmeth = 0, tdepth = 0, pc = 0, base = 0, err = 0; std::vector<i64> fentry, fnargs, fnloc, ltd, st, lc, fr; std::vector<std::vector<i64>> brk, cnt, lists; std::string prefix; std::map<std::string, std::string> redir, modal; std::set<std::string> loaded; std::vector<QyNative> nat; std::map<std::string, i64> bclass, sintern; std::vector<double> floats; std::vector<Dict> dicts; std::vector<Cls> classes; std::vector<Inst> insts; std::vector<Handler> hs; std::vector<std::vector<std::string>> fnparams; std::vector<std::vector<i64>> fndef; std::map<std::string, std::string> imath; i64 mathint = 0; std::map<std::string, std::string> itime; i64 timeint = 0; };
+static Ctx* g_ctx = nullptr;
+static int64_t host_str_new(const char* s) { auto it = g_ctx->sintern.find(s); if (it != g_ctx->sintern.end()) return 4503599627370496LL + it->second; g_ctx->strs.push_back(s); int64_t idx = (int64_t)g_ctx->strs.size() - 1; g_ctx->sintern[s] = idx; return 4503599627370496LL + idx; }
+static const char* host_str_get(int64_t v) { return g_ctx->strs[v - 4503599627370496LL].c_str(); }
+static QyHost g_host = { host_str_new, host_str_get };
+struct LFT { i64 mode = 0; i64 kind = 0; i64 quote = 0; i64 qsize = 0; i64 debug = 0; i64 rdepth = 0; i64 plevel = 0; i64 start = -1; i64 sline = -1; i64 scol = -1; i64 es = -1; i64 ee = -1; std::vector<std::pair<i64, i64>> comments; };
+struct LToken { i64 type = -1; i64 level = 0; i64 israw = 0; i64 isinc = 0; i64 s = -1; i64 e = -1; i64 sl = -1; i64 sc = -1; i64 el = -1; i64 ec = -1; std::string meta; i64 hasmeta = 0; };
+struct LTok { std::string src; i64 buf_offset = 0, cur = 0, inp = 0, start = -1, line_start = -1, done = 10, depth = 0, pending = 0, at_bol = 1, comment_newline = 0; std::vector<i64> stcol = std::vector<i64>(100, 0), stalt = std::vector<i64>(100, 0); i64 lineno = 0, sline = -1, scol = -1, level = 0; std::vector<i64> pst = std::vector<i64>(200, 0), plineno = std::vector<i64>(200, 0), pcol = std::vector<i64>(200, 0); i64 type_comments = 0; std::vector<LFT> fts; i64 extra = 0, implicit_nl = 0, barry = 0, allow_inc = 0, needs_nl = 0, nlines = 0, final_nl = 0; std::string errmsg; i64 errline = 0, errcol = 0, warns = 0; };
+static const std::chrono::steady_clock::time_point g_t0 = std::chrono::steady_clock::now();
+// PRELUDE-BEGIN
+static const std::string g_prelude =
+"# Prelude Qython: fungsi bawaan yang ditulis dalam Qython sendiri.\n"
+"# Setelah mengubah file ini jalankan: python3 gen_prelude.py   (menyalin isinya ke qython.obq)\n"
+"\n"
+"def enumerate(data, start=0):\n"
+"    out = []\n"
+"    i = start\n"
+"    for x in data:\n"
+"        out.append((i, x))\n"
+"        i += 1\n"
+"    return out\n"
+"\n"
+"def zip(a, b, c=None):\n"
+"    out = []\n"
+"    n = min(len(a), len(b))\n"
+"    if c is not None:\n"
+"        n = min(n, len(c))\n"
+"    for i in range(n):\n"
+"        if c is None:\n"
+"            out.append((a[i], b[i]))\n"
+"        else:\n"
+"            out.append((a[i], b[i], c[i]))\n"
+"    return out\n"
+"\n"
+"def any(data):\n"
+"    for x in data:\n"
+"        if x:\n"
+"            return True\n"
+"    return False\n"
+"\n"
+"def all(data):\n"
+"    for x in data:\n"
+"        if not x:\n"
+"            return False\n"
+"    return True\n"
+"\n"
+"def reversed(data):\n"
+"    out = list(data)\n"
+"    out.reverse()\n"
+"    return out\n"
+"\n"
+"def map(f, data):\n"
+"    out = []\n"
+"    for x in data:\n"
+"        out.append(f(x))\n"
+"    return out\n"
+"\n"
+"def filter(f, data):\n"
+"    out = []\n"
+"    for x in data:\n"
+"        if f is None:\n"
+"            if x:\n"
+"                out.append(x)\n"
+"        elif f(x):\n"
+"            out.append(x)\n"
+"    return out\n"
+"\n"
+"def _merge(ks, a, b, rev):\n"
+"    out = []\n"
+"    i = 0\n"
+"    j = 0\n"
+"    while i < len(a) and j < len(b):\n"
+"        ambil_b = (ks[b[j]] > ks[a[i]]) if rev else (ks[b[j]] < ks[a[i]])\n"
+"        if ambil_b:\n"
+"            out.append(b[j])\n"
+"            j += 1\n"
+"        else:\n"
+"            out.append(a[i])\n"
+"            i += 1\n"
+"    while i < len(a):\n"
+"        out.append(a[i])\n"
+"        i += 1\n"
+"    while j < len(b):\n"
+"        out.append(b[j])\n"
+"        j += 1\n"
+"    return out\n"
+"\n"
+"def _msort(ks, idx, rev):\n"
+"    if len(idx) <= 1:\n"
+"        return idx\n"
+"    mid = len(idx) // 2\n"
+"    return _merge(ks, _msort(ks, idx[:mid], rev), _msort(ks, idx[mid:], rev), rev)\n"
+"\n"
+"def sorted(data, key=None, reverse=False):\n"
+"    items = list(data)\n"
+"    if key is None and not reverse:\n"
+"        items.sort()\n"
+"        return items\n"
+"    ks = []\n"
+"    for x in items:\n"
+"        if key is None:\n"
+"            ks.append(x)\n"
+"        else:\n"
+"            ks.append(key(x))\n"
+"    order = _msort(ks, list(range(len(items))), reverse)\n"
+"    out = []\n"
+"    for i in order:\n"
+"        out.append(items[i])\n"
+"    return out\n"
+;
+// PRELUDE-END
+#use(qython.obh)
+
+int main:
+  Ctx c
+  g_ctx = &c;
+  std::ifstream cf("/proc/self/cmdline", std::ios::binary);
+  std::string cl((std::istreambuf_iterator<char>(cf)), std::istreambuf_iterator<char>());
+  std::vector<std::string> av;
+  std::stringstream cs(cl);
+  std::string tokn;
+  while std::getline(cs, tokn, '\0'):
+    av.push_back(tokn);
+  end
+  std::string path = (av.size() > 1) ? av[1] : std::string("");
+  std::string usage = "Qython 0.1\npemakaian:  qython program.qy\n           qython - < program.qy   (baca dari stdin)\n";
+  if path == "-h" or path == "--help":
+    std::cout << usage;
+    exit(0)
+  end
+  if path == "--version":
+    std::cout << "Qython 0.1 (Objective-Quartz)" << std::endl;
+    exit(0)
+  end
+  if path.empty() and isatty(0) != 0:
+    std::cerr << usage;
+    exit(2)
+  end
+  if path.empty() or path == "-":
+    c.src = std::string((std::istreambuf_iterator<char>(std::cin)), std::istreambuf_iterator<char>());
+  else:
+    if !std::filesystem::exists(path):
+      std::cerr << "qython: file tidak ditemukan: " << path << std::endl;
+      exit(2)
+    end
+    c.src = read_file(path);
+    std::string sdir = std::filesystem::path(path).parent_path().string();
+    if sdir.empty():
+      sdir = ".";
+    end
+    const char* oldp = std::getenv("QYPATH");
+    std::string np = sdir + ((oldp != nullptr) ? std::string(":") + oldp : std::string(""));
+    setenv("QYPATH", np.c_str(), 1);
+  end
+  init_classes(c)
+  std::string tmsg;
+  var err = qy_tokenize_msg(c.src, c.tk, tmsg)
+  set(err == i64) = true
+  if err != 0:
+    std::cerr << "SyntaxError: " << tmsg << " (baris " << c.tk[c.tk.len() - 2] << ")" << std::endl;
+    exit(1)
+  end
+  compile_prelude(c)
+  qy_compile(c)
+  qy_run(c)
+return end

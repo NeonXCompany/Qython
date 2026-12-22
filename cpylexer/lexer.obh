@@ -1,0 +1,1492 @@
+\\ Port ke Objective-Quartz dari lexer resmi CPython (Parser/lexer/{lexer,number,string,layout,state}.c)
+\\ Mode input: string UTF-8 yang sudah disiapkan (setara _PyTokenizer_FromUTF8), sama dengan yang dipakai modul tokenize.
+\\ Tidak dicakup: pembaca file/readline/interaktif, deteksi encoding, validasi identifier Unicode (butuh database Unicode).
+#use(pytokens.obh)
+
+const var E_OK = 10
+set(E_OK == i64) = true
+const var E_EOF = 11
+set(E_EOF == i64) = true
+const var E_ERROR = 17
+set(E_ERROR == i64) = true
+const var E_TABSPACE = 18
+set(E_TABSPACE == i64) = true
+const var E_TOODEEP = 20
+set(E_TOODEEP == i64) = true
+const var E_DEDENT = 21
+set(E_DEDENT == i64) = true
+const var E_DECODE = 22
+set(E_DECODE == i64) = true
+const var E_EOFS = 23
+set(E_EOFS == i64) = true
+const var E_EOLS = 24
+set(E_EOLS == i64) = true
+const var E_LINECONT = 25
+set(E_LINECONT == i64) = true
+const var E_INTERACT_STOP = 28
+set(E_INTERACT_STOP == i64) = true
+const var E_INCOMPLETE = 30
+set(E_INCOMPLETE == i64) = true
+const var MAXINDENT = 100
+set(MAXINDENT == i64) = true
+const var MAXLEVEL = 200
+set(MAXLEVEL == i64) = true
+const var MAXFTSTRINGLEVEL = 150
+set(MAXFTSTRINGLEVEL == i64) = true
+const var MAX_EXPR_NESTING = 3
+set(MAX_EXPR_NESTING == i64) = true
+const var FM_MIDDLE = 0
+set(FM_MIDDLE == i64) = true
+const var FM_EXPR = 1
+set(FM_EXPR == i64) = true
+const var FM_SPEC = 2
+set(FM_SPEC == i64) = true
+const var K_FSTRING = 0
+set(K_FSTRING == i64) = true
+const var K_RAW_FSTRING = 1
+set(K_RAW_FSTRING == i64) = true
+const var K_TSTRING = 2
+set(K_TSTRING == i64) = true
+const var K_RAW_TSTRING = 3
+set(K_RAW_TSTRING == i64) = true
+const var NL_KEEP = 0
+set(NL_KEEP == i64) = true
+const var NL_IMPLY = 1
+set(NL_IMPLY == i64) = true
+const var NL_APPEND = 2
+set(NL_APPEND == i64) = true
+const var NEED_STATEMENT = 1
+set(NEED_STATEMENT == i64) = true
+const var NEED_INDENT = 2
+set(NEED_INDENT == i64) = true
+const var NEED_CONT = 4
+set(NEED_CONT == i64) = true
+
+\\ ---- klasifikasi karakter (lexer_internal.h, Py_ISDIGIT dst.) ----
+func(is_alnum_ascii(i64 c)) -> i64:
+  if (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or (c >= '0' and c <= '9'):
+    return 1
+  end
+  return 0
+end
+
+func(is_id_start(i64 c)) -> i64:
+  if (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or c == '_' or c >= 128:
+    return 1
+  end
+  return 0
+end
+
+func(is_id_char(i64 c)) -> i64:
+  if is_id_start(c) == 1 or (c >= '0' and c <= '9'):
+    return 1
+  end
+  return 0
+end
+
+func(is_dig(i64 c)) -> i64:
+  if c >= '0' and c <= '9':
+    return 1
+  end
+  return 0
+end
+
+func(is_xdig(i64 c)) -> i64:
+  if (c >= '0' and c <= '9') or (c >= 'a' and c <= 'f') or (c >= 'A' and c <= 'F'):
+    return 1
+  end
+  return 0
+end
+
+func(is_ft(i64 kind)) -> i64:
+  if kind == K_TSTRING or kind == K_RAW_TSTRING:
+    return 1
+  end
+  return 0
+end
+
+func(is_rawk(i64 kind)) -> i64:
+  if kind == K_RAW_FSTRING or kind == K_RAW_TSTRING:
+    return 1
+  end
+  return 0
+end
+
+func(strprefix(i64 kind)) -> i64:
+  if is_ft(kind) == 1:
+    return 't'
+  end
+  return 'f'
+end
+
+func(byte_col(LTok& tok)) -> i64:
+  return tok.cur - tok.line_start
+end
+
+func(srcbyte(LTok& tok, i64 off)) -> i64:
+  return static_cast<i64>(static_cast<unsigned char>(tok.src[off]))
+end
+
+func(tok_failed(LTok& tok)) -> i64:
+  if tok.done != E_OK and tok.done != E_EOF and tok.done != E_INTERACT_STOP:
+    return 1
+  end
+  return 0
+end
+
+\\ ---- galat (pengganti _PyTokenizer_syntaxerror*: pesan dicatat, tidak membuat objek exception) ----
+func(lx_error(LTok& tok, strings msg)) -> i64:
+  if tok.done == E_ERROR:
+    return TK_ERRORTOKEN
+  end
+  tok.errmsg = msg;
+  tok.errline = tok.lineno
+  tok.errcol = tok.cur - tok.line_start
+  tok.done = E_ERROR
+  return TK_ERRORTOKEN
+end
+
+func(lx_error_range(LTok& tok, strings msg, i64 col)) -> i64:
+  if tok.done == E_ERROR:
+    return TK_ERRORTOKEN
+  end
+  tok.errmsg = msg;
+  tok.errline = tok.lineno
+  tok.errcol = col
+  tok.done = E_ERROR
+  return TK_ERRORTOKEN
+end
+
+func(lx_error_at(LTok& tok, strings msg, i64 col, i64 line)) -> i64:
+  if tok.done == E_ERROR:
+    return TK_ERRORTOKEN
+  end
+  tok.errmsg = msg;
+  tok.errline = line
+  tok.errcol = col
+  tok.done = E_ERROR
+  return TK_ERRORTOKEN
+end
+
+func(lx_indenterror(LTok& tok)) -> i64:
+  tok.done = E_TABSPACE
+  tok.cur = tok.inp
+  return TK_ERRORTOKEN
+end
+
+\\ ---- pembaca (reader.c, mode prepared) ----
+func(lx_prepare(LTok& tok, strings data, i64 preserve_crlf, i64 add_final)) -> i64:
+  i64 len = static_cast<i64>(data.size())
+  i64 pos = 0
+  std::string out;
+  while pos < len:
+    i64 rl = len - pos
+    if preserve_crlf == 1:
+      size_t nlp = data.find('\n', pos);
+      if nlp != std::string::npos:
+        rl = static_cast<i64>(nlp) - pos + 1
+      end
+    else:
+      i64 k = pos
+      while k < len:
+        i64 ch = static_cast<unsigned char>(data[k])
+        if ch == '\n':
+          rl = k - pos + 1
+          stop
+        end
+        if ch == '\r':
+          rl = (k + 1 < len and data[k + 1] == '\n') ? k - pos + 2 : k - pos + 1
+          stop
+        end
+        k = k + 1
+      end
+    end
+    i64 lastc = static_cast<unsigned char>(data[pos + rl - 1])
+    i64 terminated = (preserve_crlf == 1) ? ((lastc == '\n') ? 1 : 0) : ((lastc == '\n' or lastc == '\r') ? 1 : 0)
+    i64 add_nl = (add_final != 0 and pos + rl == len and terminated == 0) ? 1 : 0
+    i64 tl = 0
+    if preserve_crlf == 0:
+      if data[pos + rl - 1] == '\r':
+        tl = 1
+      elseif rl > 1 and data[pos + rl - 2] == '\r':
+        tl = 2
+      end
+    end
+    if tl != 0 or add_nl == 1:
+      out += data.substr(pos, rl - tl) + "\n";
+    else:
+      out += data.substr(pos, rl);
+    end
+    tok.nlines = tok.nlines + 1
+    tok.final_nl = add_nl
+    pos = pos + rl
+  end
+  if add_final == NL_APPEND and tok.final_nl == 0 and (len == 0 or data[len - 1] != '\r'):
+    out += "\n";
+    tok.nlines = tok.nlines + 1
+    tok.final_nl = NL_APPEND
+  end
+  tok.src = out;
+  tok.cur = 0
+  tok.inp = 0
+  tok.line_start = 0
+  tok.buf_offset = 0
+  return 0
+end
+
+func(lx_underflow(LTok& tok)) -> i64:
+  i64 reset_buffer = (tok.start < 0 and tok.fts.empty()) ? 1 : 0
+  if tok.lineno >= tok.nlines:
+    tok.done = E_EOF
+    return 0
+  end
+  i64 total = static_cast<i64>(tok.src.size())
+  size_t nlp = tok.src.find('\n', tok.inp);
+  i64 lend = (nlp != std::string::npos) ? static_cast<i64>(nlp) + 1 : total
+  i64 impl = (lend == total) ? tok.final_nl : 0
+  if reset_buffer == 1:
+    tok.buf_offset = tok.inp
+  end
+  tok.inp = lend
+  tok.implicit_nl = impl
+  tok.lineno = tok.lineno + 1
+  return 1
+end
+
+func(lx_refill(LTok& tok)) -> i64:
+  if tok.done != E_OK:
+    return 0
+  end
+  i64 rc = lx_underflow(tok)
+  if rc == 0:
+    tok.cur = tok.inp
+    return 0
+  end
+  tok.line_start = tok.cur
+  size_t z = tok.src.find(static_cast<char>(0), tok.line_start);
+  if z != std::string::npos and static_cast<i64>(z) < tok.inp:
+    lx_error(tok, "source code cannot contain null bytes")
+    tok.cur = tok.inp
+    return 0
+  end
+  return 1
+end
+
+func(tok_nextc(LTok& tok)) -> i64:
+  while tok.cur == tok.inp:
+    if lx_refill(tok) == 0:
+      return -1
+    end
+  end
+  i64 b = srcbyte(tok, tok.cur)
+  tok.cur = tok.cur + 1
+  return b
+end
+
+func(tok_backup(LTok& tok, i64 c)) -> i64:
+  if c != -1:
+    tok.cur = tok.cur - 1
+    if tok.cur < tok.buf_offset or srcbyte(tok, tok.cur) != c:
+      std::cerr << "tokenizer: tok_backup salah" << std::endl;
+      std::abort();
+    end
+  end
+  return 0
+end
+
+func(lx_mk(LTok& tok, LToken& token, i64 type, i64 start, i64 end_)) -> i64:
+  token.level = tok.level
+  token.israw = 0
+  token.isinc = 0
+  token.s = start
+  token.e = end_
+  if start >= 0:
+    token.sl = tok.sline
+    token.sc = tok.scol
+    token.el = tok.lineno
+    token.ec = byte_col(tok)
+  else:
+    token.sl = tok.lineno
+    token.el = tok.lineno
+    token.sc = -1
+    token.ec = -1
+  end
+  return type
+end
+
+\\ ---- layout.c: indentasi, newline, penyambung baris ----
+func(lx_continue_line(LTok& tok)) -> i64:
+  i64 c = tok_nextc(tok)
+  if c == '\r':
+    c = tok_nextc(tok)
+  end
+  if c != '\n':
+    tok.done = E_LINECONT
+    return -1
+  end
+  c = tok_nextc(tok)
+  if tok.implicit_nl == NL_APPEND:
+    tok.needs_nl = tok.needs_nl | NEED_CONT
+  end
+  if c == -1:
+    tok.done = E_EOF
+    tok.cur = tok.inp
+    return -1
+  end
+  tok_backup(tok, c)
+  return c
+end
+
+func(lx_update_indentation(LTok& tok, i64 col, i64 altcol)) -> i64:
+  if col == tok.stcol[tok.depth]:
+    if altcol != tok.stalt[tok.depth]:
+      lx_indenterror(tok)
+      return -1
+    end
+  elseif col > tok.stcol[tok.depth]:
+    if tok.depth + 1 >= MAXINDENT:
+      tok.done = E_TOODEEP
+      tok.cur = tok.inp
+      return -1
+    end
+    if altcol <= tok.stalt[tok.depth]:
+      lx_indenterror(tok)
+      return -1
+    end
+    tok.pending = tok.pending + 1
+    tok.depth = tok.depth + 1
+    tok.stcol[tok.depth] = col;
+    tok.stalt[tok.depth] = altcol;
+  else:
+    while tok.depth > 0 and col < tok.stcol[tok.depth]:
+      tok.pending = tok.pending - 1
+      tok.depth = tok.depth - 1
+    end
+    if col != tok.stcol[tok.depth]:
+      tok.done = E_DEDENT
+      tok.cur = tok.inp
+      return -1
+    end
+    if altcol != tok.stalt[tok.depth]:
+      lx_indenterror(tok)
+      return -1
+    end
+  end
+  return 0
+end
+
+func(lx_begin_line(LTok& tok)) -> i64:
+  i64 c = 0
+  i64 blankline = 0
+  i64 col = 0
+  i64 altcol = 0
+  tok.at_bol = 0
+  i64 cont_line_col = 0
+  loop:
+    c = tok_nextc(tok)
+    if c == ' ':
+      col = col + 1
+      altcol = altcol + 1
+    elseif c == '\t':
+      col = (col / 8 + 1) * 8
+      altcol = (altcol / 1 + 1) * 1
+    elseif c == 12:
+      col = 0
+      altcol = 0
+    elseif c == '\\':
+      cont_line_col = (cont_line_col != 0) ? cont_line_col : col
+      c = lx_continue_line(tok)
+      if c == -1:
+        return -1
+      end
+    elseif c == -1 and tok.done == E_ERROR:
+      return -1
+    else:
+      stop
+    end
+  end
+  tok_backup(tok, c)
+  if c == '\n' and tok.implicit_nl == NL_IMPLY and tok.level == 0 and (cont_line_col != 0 or col != 0):
+    tok.needs_nl = tok.needs_nl | NEED_INDENT
+  end
+  if c == '#' or c == '\n' or c == '\r':
+    blankline = 1
+  end
+  if blankline == 0 and tok.level == 0:
+    col = (cont_line_col != 0) ? cont_line_col : col
+    altcol = (cont_line_col != 0) ? cont_line_col : altcol
+    if lx_update_indentation(tok, col, altcol) < 0:
+      return -1
+    end
+  end
+  return blankline
+end
+
+func(lx_indentation_token(LTok& tok, LToken& token)) -> i64:
+  i64 p_start = -1
+  i64 p_end = -1
+  if tok.pending < 0:
+    if tok.extra != 0:
+      p_start = tok.cur
+      p_end = tok.cur
+    end
+    tok.pending = tok.pending + 1
+    return lx_mk(tok, token, TK_DEDENT, p_start, p_end)
+  end
+  if tok.extra != 0:
+    p_start = tok.buf_offset
+    p_end = tok.cur
+  end
+  tok.pending = tok.pending - 1
+  return lx_mk(tok, token, TK_INDENT, p_start, p_end)
+end
+
+func(lx_newline(LTok& tok, LToken& token, i64 blankline)) -> i64:
+  if blankline == 0 and tok.implicit_nl == NL_IMPLY:
+    tok.needs_nl = tok.needs_nl | NEED_STATEMENT
+  end
+  tok.at_bol = 1
+  if blankline == 1 or tok.level > 0:
+    if tok.extra == 0:
+      return 0
+    end
+  elseif tok.comment_newline == 0 or tok.extra == 0:
+    return lx_mk(tok, token, TK_NEWLINE, tok.start, tok.cur - 1)
+  end
+  tok.comment_newline = 0
+  return lx_mk(tok, token, TK_NL, tok.start, tok.cur)
+end
+
+func(lx_imply_dedents(LTok& tok)) -> i64:
+  if tok.depth != 0:
+    tok.pending = -tok.depth
+    tok.depth = 0
+  end
+  return 0
+end
+
+\\ ---- number.c ----
+func(lx_lookahead(LTok& tok, strings test)) -> i64:
+  i64 s = 0
+  i64 res = 0
+  i64 n = static_cast<i64>(test.size())
+  loop:
+    i64 c = tok_nextc(tok)
+    if s == n:
+      res = (is_id_char(c) == 0) ? 1 : 0
+    elseif c == test[s]:
+      s = s + 1
+      next
+    end
+    tok_backup(tok, c)
+    while s > 0:
+      s = s - 1
+      tok_backup(tok, test[s])
+    end
+    return res
+  end
+end
+
+func(lx_verify_end_of_number(LTok& tok, i64 c, strings kind)) -> i64:
+  if tok.extra != 0:
+    return 1
+  end
+  i64 r = 0
+  if c == 'a':
+    r = lx_lookahead(tok, "nd")
+  elseif c == 'e':
+    r = lx_lookahead(tok, "lse")
+  elseif c == 'f':
+    r = lx_lookahead(tok, "or")
+  elseif c == 'i':
+    i64 c2 = tok_nextc(tok)
+    if c2 == 'f' or c2 == 'n' or c2 == 's':
+      r = 1
+    end
+    tok_backup(tok, c2)
+  elseif c == 'o':
+    r = lx_lookahead(tok, "r")
+  elseif c == 'n':
+    r = lx_lookahead(tok, "ot")
+  end
+  if r != 0:
+    tok_backup(tok, c)
+    tok.warns = tok.warns + 1
+    tok_nextc(tok)
+  elseif c < 128 and is_id_char(c) == 1:
+    tok_backup(tok, c)
+    lx_error(tok, "invalid " + kind + " literal")
+    return 0
+  end
+  return 1
+end
+
+func(lx_decimal_tail(LTok& tok)) -> i64:
+  i64 c = 0
+  loop:
+    loop:
+      c = tok_nextc(tok)
+      if is_dig(c) == 0:
+        stop
+      end
+    end
+    if c != '_':
+      stop
+    end
+    c = tok_nextc(tok)
+    if is_dig(c) == 0:
+      tok_backup(tok, c)
+      lx_error(tok, "invalid decimal literal")
+      return 0
+    end
+  end
+  return c
+end
+
+func(not_oct(i64 c)) -> i64:
+  if c >= '0' and c < '8':
+    return 0
+  end
+  return 1
+end
+
+\\ entry: 0 = desimal biasa, 1 = fraction, 2 = exponent, 3 = imaginary (label goto pada kode C)
+func(lx_scan_number(LTok& tok, LToken& token, i64 c0, i64 leading_dot)) -> i64:
+  i64 p_start = -1
+  i64 p_end = -1
+  i64 c = c0
+  i64 entry = -1
+  if leading_dot == 1:
+    entry = 1
+  elseif c == '0':
+    c = tok_nextc(tok)
+    if c == 'x' or c == 'X':
+      c = tok_nextc(tok)
+      loop:
+        if c == '_':
+          c = tok_nextc(tok)
+        end
+        if is_xdig(c) == 0:
+          tok_backup(tok, c)
+          return lx_mk(tok, token, lx_error(tok, "invalid hexadecimal literal"), p_start, p_end)
+        end
+        loop:
+          c = tok_nextc(tok)
+          if is_xdig(c) == 0:
+            stop
+          end
+        end
+        if c != '_':
+          stop
+        end
+      end
+      if lx_verify_end_of_number(tok, c, "hexadecimal") == 0:
+        return lx_mk(tok, token, TK_ERRORTOKEN, p_start, p_end)
+      end
+    elseif c == 'o' or c == 'O':
+      c = tok_nextc(tok)
+      loop:
+        if c == '_':
+          c = tok_nextc(tok)
+        end
+        if c < '0' or c >= '8':
+          if is_dig(c) == 1:
+            return lx_mk(tok, token, lx_error(tok, "invalid digit '" + std::string(1, static_cast<char>(c)) + "' in octal literal"), p_start, p_end)
+          end
+          tok_backup(tok, c)
+          return lx_mk(tok, token, lx_error(tok, "invalid octal literal"), p_start, p_end)
+        end
+        loop:
+          c = tok_nextc(tok)
+          if not_oct(c) == 1:
+            stop
+          end
+        end
+        if c != '_':
+          stop
+        end
+      end
+      if is_dig(c) == 1:
+        return lx_mk(tok, token, lx_error(tok, "invalid digit '" + std::string(1, static_cast<char>(c)) + "' in octal literal"), p_start, p_end)
+      end
+      if lx_verify_end_of_number(tok, c, "octal") == 0:
+        return lx_mk(tok, token, TK_ERRORTOKEN, p_start, p_end)
+      end
+    elseif c == 'b' or c == 'B':
+      c = tok_nextc(tok)
+      loop:
+        if c == '_':
+          c = tok_nextc(tok)
+        end
+        if c != '0' and c != '1':
+          if is_dig(c) == 1:
+            return lx_mk(tok, token, lx_error(tok, "invalid digit '" + std::string(1, static_cast<char>(c)) + "' in binary literal"), p_start, p_end)
+          end
+          tok_backup(tok, c)
+          return lx_mk(tok, token, lx_error(tok, "invalid binary literal"), p_start, p_end)
+        end
+        loop:
+          c = tok_nextc(tok)
+          if c != '0' and c != '1':
+            stop
+          end
+        end
+        if c != '_':
+          stop
+        end
+      end
+      if is_dig(c) == 1:
+        return lx_mk(tok, token, lx_error(tok, "invalid digit '" + std::string(1, static_cast<char>(c)) + "' in binary literal"), p_start, p_end)
+      end
+      if lx_verify_end_of_number(tok, c, "binary") == 0:
+        return lx_mk(tok, token, TK_ERRORTOKEN, p_start, p_end)
+      end
+    else:
+      i64 nonzero = 0
+      loop:
+        if c == '_':
+          c = tok_nextc(tok)
+          if is_dig(c) == 0:
+            tok_backup(tok, c)
+            return lx_mk(tok, token, lx_error(tok, "invalid decimal literal"), p_start, p_end)
+          end
+        end
+        if c != '0':
+          stop
+        end
+        c = tok_nextc(tok)
+      end
+      if is_dig(c) == 1:
+        nonzero = 1
+        c = lx_decimal_tail(tok)
+        if c == 0:
+          return lx_mk(tok, token, TK_ERRORTOKEN, p_start, p_end)
+        end
+      end
+      if c == '.':
+        c = tok_nextc(tok)
+        entry = 1
+      elseif c == 'e' or c == 'E':
+        entry = 2
+      elseif c == 'j' or c == 'J':
+        entry = 3
+      elseif nonzero == 1 and tok.extra == 0:
+        tok_backup(tok, c)
+        return lx_mk(tok, token, lx_error_range(tok, "leading zeros in decimal integer literals are not permitted\x3b use an 0o prefix for octal integers", tok.start + 1 - tok.line_start), p_start, p_end)
+      elseif lx_verify_end_of_number(tok, c, "decimal") == 0:
+        return lx_mk(tok, token, TK_ERRORTOKEN, p_start, p_end)
+      end
+    end
+  else:
+    c = lx_decimal_tail(tok)
+    if c == 0:
+      return lx_mk(tok, token, TK_ERRORTOKEN, p_start, p_end)
+    end
+    entry = 0
+    if c == '.':
+      c = tok_nextc(tok)
+      entry = 1
+    end
+  end
+  if entry >= 0:
+    if entry == 1:
+      if is_dig(c) == 1:
+        c = lx_decimal_tail(tok)
+        if c == 0:
+          return lx_mk(tok, token, TK_ERRORTOKEN, p_start, p_end)
+        end
+      end
+    end
+    if entry == 2 or ((entry == 0 or entry == 1) and (c == 'e' or c == 'E')):
+      i64 e = c
+      c = tok_nextc(tok)
+      if c == '+' or c == '-':
+        c = tok_nextc(tok)
+        if is_dig(c) == 0:
+          tok_backup(tok, c)
+          return lx_mk(tok, token, lx_error(tok, "invalid decimal literal"), p_start, p_end)
+        end
+      elseif is_dig(c) == 0:
+        tok_backup(tok, c)
+        if lx_verify_end_of_number(tok, e, "decimal") == 0:
+          return lx_mk(tok, token, TK_ERRORTOKEN, p_start, p_end)
+        end
+        tok_backup(tok, e)
+        p_start = tok.start
+        p_end = tok.cur
+        return lx_mk(tok, token, TK_NUMBER, p_start, p_end)
+      end
+      c = lx_decimal_tail(tok)
+      if c == 0:
+        return lx_mk(tok, token, TK_ERRORTOKEN, p_start, p_end)
+      end
+    end
+    if entry == 3 or c == 'j' or c == 'J':
+      c = tok_nextc(tok)
+      if lx_verify_end_of_number(tok, c, "imaginary") == 0:
+        return lx_mk(tok, token, TK_ERRORTOKEN, p_start, p_end)
+      end
+    elseif lx_verify_end_of_number(tok, c, "decimal") == 0:
+      return lx_mk(tok, token, TK_ERRORTOKEN, p_start, p_end)
+    end
+  end
+  tok_backup(tok, c)
+  p_start = tok.start
+  p_end = tok.cur
+  return lx_mk(tok, token, TK_NUMBER, p_start, p_end)
+end
+
+\\ ---- string.c / state.c ----
+func(lx_string_error_token(LTok& tok, LToken& token, i64 start, i64 lineno, i64 bytecol)) -> i64:
+  i64 type = lx_mk(tok, token, TK_ERRORTOKEN, -1, -1)
+  token.sl = lineno
+  token.sc = bytecol
+  token.el = lineno
+  token.ec = -1
+  return type
+end
+
+func(lx_incomplete_string_token(LTok& tok, LToken& token, i64 type, i64 start, i64 lineno, i64 bytecol)) -> i64:
+  lx_string_error_token(tok, token, start, lineno, bytecol)
+  tok.done = E_INCOMPLETE
+  token.isinc = 1
+  return type
+end
+
+func(lx_push_ft(LTok& tok)) -> i64:
+  i64 next_depth = static_cast<i64>(tok.fts.size()) + 1
+  if next_depth >= MAXFTSTRINGLEVEL:
+    lx_error(tok, "too many nested f-strings or t-strings")
+    return -1
+  end
+  LFT st;
+  tok.fts.push_back(st);
+  return static_cast<i64>(tok.fts.size()) - 1
+end
+
+func(lx_record_ft_comment(LTok& tok, i64 cf, i64 start, i64 end_)) -> i64:
+  if tok.fts[cf].ee >= 0:
+    return 0
+  end
+  tok.fts[cf].comments.push_back(std::make_pair(start, end_));
+  return 0
+end
+
+func(lx_finish_ft_expr(LTok& tok, i64 cf, LToken& token)) -> i64:
+  if tok.fts[cf].ee >= 0:
+    return 0
+  end
+  tok.fts[cf].ee = tok.start
+  i64 tint = (is_ft(tok.fts[cf].kind) == 1 and tok.fts[cf].rdepth == 1) ? 1 : 0
+  if (tok.fts[cf].debug == 0 and tint == 0) or token.hasmeta == 1:
+    return 0
+  end
+  i64 es = tok.fts[cf].es
+  i64 ee = tok.fts[cf].ee
+  std::string out;
+  i64 kept = es
+  range(i, 0, static_cast<i64>(tok.fts[cf].comments.size())):
+    i64 cs = tok.fts[cf].comments[i].first
+    i64 ce = tok.fts[cf].comments[i].second
+    if cs >= ee:
+      stop
+    end
+    out += tok.src.substr(kept, cs - kept);
+    kept = ce
+  end
+  out += tok.src.substr(kept, ee - kept);
+  token.meta = out;
+  token.hasmeta = 1
+  return 0
+end
+
+func(lx_begin_ft_expr(LTok& tok, i64 cf, i64 expr_start)) -> i64:
+  tok.fts[cf].es = expr_start
+  tok.fts[cf].ee = -1
+  tok.fts[cf].comments.clear();
+  if tok.fts[cf].rdepth >= MAX_EXPR_NESTING:
+    std::string pf(1, static_cast<char>(strprefix(tok.fts[cf].kind)));
+    lx_error(tok, pf + "-string: expressions nested too deeply")
+    return -1
+  end
+  tok.fts[cf].rdepth = tok.fts[cf].rdepth + 1
+  tok.fts[cf].mode = FM_EXPR
+  tok.fts[cf].debug = 0
+  return 0
+end
+
+func(lx_ft_bracket_depth(LTok& tok, i64 cf)) -> i64:
+  return tok.level - tok.fts[cf].plevel
+end
+
+func(lx_ft_punctuation(LTok& tok, i64 cf, LToken& token, i64 c)) -> i64:
+  if lx_ft_bracket_depth(tok, cf) != tok.fts[cf].rdepth:
+    return 0
+  end
+  if c == '!':
+    i64 nx = tok_nextc(tok)
+    tok_backup(tok, nx)
+    if nx == '=':
+      return 0
+    end
+  end
+  if lx_finish_ft_expr(tok, cf, token) < 0:
+    return -1
+  end
+  if c == ':':
+    tok.fts[cf].mode = FM_SPEC
+    return TK_COLON
+  end
+  return 0
+end
+
+func(lx_close_ft_expr(LTok& tok, i64 cf, i64 c)) -> i64:
+  i64 depth = lx_ft_bracket_depth(tok, cf)
+  if depth < 0:
+    std::string pf(1, static_cast<char>(strprefix(tok.fts[cf].kind)));
+    lx_error(tok, pf + "-string: unmatched '" + std::string(1, static_cast<char>(c)) + "'")
+    return -1
+  end
+  if c == '}' and depth == tok.fts[cf].rdepth - 1:
+    tok.fts[cf].rdepth = tok.fts[cf].rdepth - 1
+    tok.fts[cf].mode = FM_MIDDLE
+    tok.fts[cf].debug = 0
+  end
+  return 0
+end
+
+func(lx_mark_ft_debug(LTok& tok, i64 cf)) -> i64:
+  if lx_ft_bracket_depth(tok, cf) == tok.fts[cf].rdepth:
+    tok.fts[cf].debug = 1
+  end
+  return 0
+end
+
+func(lx_check_string_prefixes(LTok& tok, i64 b, i64 r, i64 u, i64 f, i64 t)) -> i64:
+  i64 col = tok.start + 1 - tok.line_start
+  if u == 1 and b == 1:
+    lx_error_range(tok, "'u' and 'b' prefixes are incompatible", col)
+    return -1
+  end
+  if u == 1 and r == 1:
+    lx_error_range(tok, "'u' and 'r' prefixes are incompatible", col)
+    return -1
+  end
+  if u == 1 and f == 1:
+    lx_error_range(tok, "'u' and 'f' prefixes are incompatible", col)
+    return -1
+  end
+  if u == 1 and t == 1:
+    lx_error_range(tok, "'u' and 't' prefixes are incompatible", col)
+    return -1
+  end
+  if b == 1 and f == 1:
+    lx_error_range(tok, "'b' and 'f' prefixes are incompatible", col)
+    return -1
+  end
+  if b == 1 and t == 1:
+    lx_error_range(tok, "'b' and 't' prefixes are incompatible", col)
+    return -1
+  end
+  if f == 1 and t == 1:
+    lx_error_range(tok, "'f' and 't' prefixes are incompatible", col)
+    return -1
+  end
+  return 0
+end
+
+func(lx_scan_fstring_start(LTok& tok, LToken& token, i64 c, i64 kind)) -> i64:
+  i64 p_start = -1
+  i64 p_end = -1
+  i64 quote = c
+  i64 quote_size = 1
+  i64 after_quote = tok_nextc(tok)
+  if after_quote == quote:
+    i64 after_after = tok_nextc(tok)
+    if after_after == quote:
+      quote_size = 3
+    else:
+      tok_backup(tok, after_after)
+      tok_backup(tok, after_quote)
+    end
+  end
+  if after_quote != quote:
+    tok_backup(tok, after_quote)
+  end
+  p_start = tok.start
+  p_end = tok.cur
+  i64 cf = lx_push_ft(tok)
+  if cf < 0:
+    return lx_mk(tok, token, TK_ERRORTOKEN, p_start, p_end)
+  end
+  tok.fts[cf].mode = FM_MIDDLE
+  tok.fts[cf].quote = quote
+  tok.fts[cf].qsize = quote_size
+  tok.fts[cf].plevel = tok.level
+  tok.fts[cf].start = tok.start
+  tok.fts[cf].sline = tok.sline
+  tok.fts[cf].scol = tok.scol
+  tok.fts[cf].es = -1
+  tok.fts[cf].ee = -1
+  tok.fts[cf].kind = kind
+  if is_ft(kind) == 1:
+    return lx_mk(tok, token, TK_TSTRING_START, p_start, p_end)
+  end
+  return lx_mk(tok, token, TK_FSTRING_START, p_start, p_end)
+end
+
+func(lx_scan_string(LTok& tok, LToken& token, i64 c0)) -> i64:
+  i64 p_start = -1
+  i64 p_end = -1
+  i64 c = c0
+  i64 quote = c
+  i64 quote_size = 1
+  i64 end_quote_size = 0
+  i64 has_escaped_quote = 0
+  c = tok_nextc(tok)
+  if c == quote:
+    c = tok_nextc(tok)
+    if c == quote:
+      quote_size = 3
+    else:
+      end_quote_size = 1
+    end
+  end
+  if c != quote:
+    tok_backup(tok, c)
+  end
+  while end_quote_size != quote_size:
+    c = tok_nextc(tok)
+    if tok.done == E_ERROR:
+      return lx_mk(tok, token, TK_ERRORTOKEN, p_start, p_end)
+    end
+    if tok.done == E_DECODE:
+      stop
+    end
+    if c == -1 or (quote_size == 1 and c == '\n'):
+      if tok_failed(tok) == 1:
+        return lx_mk(tok, token, TK_ERRORTOKEN, p_start, p_end)
+      end
+      if c == -1 and tok.allow_inc != 0:
+        return lx_incomplete_string_token(tok, token, TK_STRING, tok.start, tok.sline, tok.scol)
+      end
+      i64 end_lineno = tok.lineno
+      i64 sline = tok.sline
+      i64 scol = tok.scol
+      i64 cursor_offset = scol + 1
+      if tok.fts.empty() == false:
+        i64 top = static_cast<i64>(tok.fts.size()) - 1
+        if tok.fts[top].quote == quote and tok.fts[top].qsize == quote_size:
+          i64 level = tok.fts[top].plevel + tok.fts[top].rdepth - 1
+          i64 lineno = tok.plineno[level]
+          std::string pf(1, static_cast<char>(strprefix(tok.fts[top].kind)));
+          if lineno != sline:
+            lx_error_at(tok, pf + "-string: expecting '}' to close '{' on line " + std::to_string(lineno), cursor_offset, sline)
+          else:
+            lx_error_at(tok, pf + "-string: expecting '}'", cursor_offset, sline)
+          end
+          return lx_string_error_token(tok, token, tok.start, sline, scol)
+        end
+      end
+      if quote_size == 3:
+        lx_error_at(tok, "unterminated triple-quoted string literal (detected at line " + std::to_string(end_lineno) + ")", cursor_offset, sline)
+        if c != '\n':
+          tok.done = E_EOFS
+        end
+        return lx_string_error_token(tok, token, tok.start, sline, scol)
+      end
+      if has_escaped_quote == 1:
+        lx_error_at(tok, "unterminated string literal (detected at line " + std::to_string(end_lineno) + "); perhaps you escaped the end quote?", cursor_offset, sline)
+      else:
+        lx_error_at(tok, "unterminated string literal (detected at line " + std::to_string(end_lineno) + ")", cursor_offset, sline)
+      end
+      if c != '\n':
+        tok.done = E_EOLS
+      end
+      return lx_string_error_token(tok, token, tok.start, sline, scol)
+    end
+    if c == quote:
+      end_quote_size = end_quote_size + 1
+    else:
+      end_quote_size = 0
+      if c == '\\':
+        c = tok_nextc(tok)
+        if c == quote:
+          has_escaped_quote = 1
+        end
+        if c == '\r':
+          c = tok_nextc(tok)
+        end
+      end
+    end
+  end
+  p_start = tok.start
+  p_end = tok.cur
+  return lx_mk(tok, token, TK_STRING, p_start, p_end)
+end
+
+func(lx_emit_middle(LTok& tok, LToken& token, i64 cf, i64 p_start, i64 p_end, i64 raw)) -> i64:
+  i64 mid = (is_ft(tok.fts[cf].kind) == 1) ? TK_TSTRING_MIDDLE : TK_FSTRING_MIDDLE
+  i64 tt = lx_mk(tok, token, mid, p_start, p_end)
+  token.israw = raw
+  return tt
+end
+
+func(lx_get_normal(LTok& tok, i64 curf, LToken& token)) -> i64:
+  i64 c = 0
+  i64 blankline = 0
+  i64 p_start = -1
+  i64 p_end = -1
+  loop:
+    tok.start = -1
+    tok.sline = tok.lineno
+    tok.scol = -1
+    blankline = 0
+    if tok.at_bol != 0:
+      blankline = lx_begin_line(tok)
+      if blankline < 0:
+        return lx_mk(tok, token, TK_ERRORTOKEN, p_start, p_end)
+      end
+    end
+    tok.start = tok.cur
+    tok.sline = tok.lineno
+    tok.scol = (tok.line_start >= 0) ? byte_col(tok) : -1
+    if tok.pending != 0:
+      return lx_indentation_token(tok, token)
+    end
+    c = tok_nextc(tok)
+    tok_backup(tok, c)
+    i64 gonext = 0
+    loop:
+      tok.start = -1
+      loop:
+        c = tok_nextc(tok)
+        if c != ' ' and c != '\t' and c != 12:
+          stop
+        end
+      end
+      tok.start = tok.cur - 1
+      tok.sline = tok.lineno
+      tok.scol = (tok.line_start >= 0) ? byte_col(tok) - 1 : -1
+      if c == '#':
+        while c != -1 and c != '\n' and c != '\r':
+          c = tok_nextc(tok)
+        end
+        if curf >= 0:
+          i64 comment_end = tok.cur
+          if c == '\n' or c == '\r':
+            comment_end = comment_end - 1
+          end
+          lx_record_ft_comment(tok, curf, tok.start, comment_end)
+        end
+        i64 comment = tok.start
+        if tok.type_comments != 0:
+          std::string prefix = "# type: ";
+          i64 pi = 0
+          i64 plen = static_cast<i64>(prefix.size())
+          while pi < plen and comment < tok.cur:
+            if prefix[pi] == ' ':
+              while comment < tok.cur:
+                i64 ch = srcbyte(tok, comment)
+                if ch != ' ' and ch != '\t':
+                  stop
+                end
+                comment = comment + 1
+              end
+            elseif prefix[pi] == srcbyte(tok, comment):
+              comment = comment + 1
+            else:
+              stop
+            end
+            pi = pi + 1
+          end
+          if pi == plen:
+            tok_backup(tok, c)
+            i64 is_ti = (tok.cur - comment >= 6 and tok.src.compare(comment, 6, "ignore") == 0) ? 1 : 0
+            if is_ti == 1 and comment + 6 < tok.cur:
+              i64 ch2 = srcbyte(tok, comment + 6)
+              is_ti = (ch2 < 128 and is_alnum_ascii(ch2) == 0) ? 1 : 0
+            end
+            i64 ctype = (is_ti == 1) ? TK_TYPE_IGNORE : TK_TYPE_COMMENT
+            p_start = comment + ((is_ti == 1) ? 6 : 0)
+            p_end = tok.cur
+            i64 start_col_offset = tok.scol + (p_start - tok.start)
+            if is_ti == 1 and blankline == 1:
+              tok_nextc(tok)
+              tok.at_bol = 1
+            end
+            lx_mk(tok, token, ctype, p_start, p_end)
+            token.sl = tok.lineno
+            token.sc = start_col_offset
+            token.el = tok.lineno
+            token.ec = byte_col(tok)
+            return ctype
+          end
+        end
+        if tok.implicit_nl == NL_IMPLY and tok.depth > 0:
+          tok.needs_nl = tok.needs_nl | NEED_STATEMENT
+        end
+        if tok.extra != 0:
+          tok_backup(tok, c)
+          p_start = comment
+          p_end = tok.cur
+          tok.comment_newline = blankline
+          return lx_mk(tok, token, TK_COMMENT, p_start, p_end)
+        end
+      end
+      if tok.done == E_INTERACT_STOP:
+        return lx_mk(tok, token, TK_ENDMARKER, p_start, p_end)
+      end
+      if c == -1:
+        if tok.level != 0:
+          return lx_mk(tok, token, TK_ERRORTOKEN, p_start, p_end)
+        end
+        return lx_mk(tok, token, (tok.done == E_EOF) ? TK_ENDMARKER : TK_ERRORTOKEN, p_start, p_end)
+      end
+      if is_id_start(c) == 1:
+        i64 saw_b = 0
+        i64 saw_r = 0
+        i64 saw_u = 0
+        i64 saw_f = 0
+        i64 saw_t = 0
+        loop:
+          if saw_b == 0 and (c == 'b' or c == 'B'):
+            saw_b = 1
+          elseif saw_u == 0 and (c == 'u' or c == 'U'):
+            saw_u = 1
+          elseif saw_r == 0 and (c == 'r' or c == 'R'):
+            saw_r = 1
+          elseif saw_f == 0 and (c == 'f' or c == 'F'):
+            saw_f = 1
+          elseif saw_t == 0 and (c == 't' or c == 'T'):
+            saw_t = 1
+          else:
+            stop
+          end
+          c = tok_nextc(tok)
+          if c == '"' or c == '\'':
+            i64 status = lx_check_string_prefixes(tok, saw_b, saw_r, saw_u, saw_f, saw_t)
+            if status < 0:
+              return lx_mk(tok, token, TK_ERRORTOKEN, p_start, p_end)
+            end
+            if saw_f == 1 or saw_t == 1:
+              i64 kind = K_FSTRING
+              if saw_t == 1:
+                kind = (saw_r == 1) ? K_RAW_TSTRING : K_TSTRING
+              elseif saw_r == 1:
+                kind = K_RAW_FSTRING
+              end
+              return lx_scan_fstring_start(tok, token, c, kind)
+            end
+            return lx_scan_string(tok, token, c)
+          end
+        end
+        while is_id_char(c) == 1:
+          c = tok_nextc(tok)
+        end
+        tok_backup(tok, c)
+        p_start = tok.start
+        p_end = tok.cur
+        return lx_mk(tok, token, TK_NAME, p_start, p_end)
+      end
+      if c == '\r':
+        c = tok_nextc(tok)
+      end
+      if c == '\n':
+        i64 nltype = lx_newline(tok, token, blankline)
+        if nltype == 0:
+          gonext = 1
+          stop
+        end
+        return nltype
+      end
+      if c == '.':
+        c = tok_nextc(tok)
+        if is_dig(c) == 1:
+          return lx_scan_number(tok, token, c, 1)
+        elseif c == '.':
+          c = tok_nextc(tok)
+          if c == '.':
+            p_start = tok.start
+            p_end = tok.cur
+            return lx_mk(tok, token, TK_ELLIPSIS, p_start, p_end)
+          end
+          tok_backup(tok, c)
+          tok_backup(tok, '.')
+        else:
+          tok_backup(tok, c)
+        end
+        p_start = tok.start
+        p_end = tok.cur
+        return lx_mk(tok, token, TK_DOT, p_start, p_end)
+      end
+      if is_dig(c) == 1:
+        return lx_scan_number(tok, token, c, 0)
+      end
+      if c == '\'' or c == '"':
+        return lx_scan_string(tok, token, c)
+      end
+      if c == '\\':
+        c = lx_continue_line(tok)
+        if c == -1:
+          return lx_mk(tok, token, TK_ERRORTOKEN, p_start, p_end)
+        end
+        next
+      end
+      i64 is_punct = (c == ':' or c == '}' or c == '!') ? 1 : 0
+      if is_punct == 1 and curf >= 0:
+        i64 ptype = lx_ft_punctuation(tok, curf, token, c)
+        if ptype < 0:
+          return lx_mk(tok, token, TK_ERRORTOKEN, p_start, p_end)
+        end
+        if ptype != 0:
+          p_start = tok.start
+          p_end = tok.cur
+          return lx_mk(tok, token, ptype, p_start, p_end)
+        end
+      end
+      i64 c2 = tok_nextc(tok)
+      i64 current_token = tok_two(c, c2, tok.barry)
+      if current_token != TK_OP:
+        i64 c3 = tok_nextc(tok)
+        i64 current_token3 = tok_three(c, c2, c3)
+        if current_token3 != TK_OP:
+          current_token = current_token3
+        else:
+          tok_backup(tok, c3)
+        end
+        p_start = tok.start
+        p_end = tok.cur
+        return lx_mk(tok, token, current_token, p_start, p_end)
+      end
+      tok_backup(tok, c2)
+      if c == '(' or c == '[' or c == '{':
+        if tok.level >= MAXLEVEL:
+          return lx_mk(tok, token, lx_error(tok, "too many nested parentheses"), p_start, p_end)
+        end
+        tok.pst[tok.level] = c;
+        tok.plineno[tok.level] = tok.lineno;
+        tok.pcol[tok.level] = tok.start - tok.line_start;
+        tok.level = tok.level + 1
+      elseif c == ')' or c == ']' or c == '}':
+        std::string cs(1, static_cast<char>(c));
+        if curf >= 0 and lx_ft_bracket_depth(tok, curf) == 0:
+          std::string pf(1, static_cast<char>(strprefix(tok.fts[curf].kind)));
+          if c == '}':
+            return lx_mk(tok, token, lx_error(tok, pf + "-string: single '}' is not allowed"), p_start, p_end)
+          end
+          return lx_mk(tok, token, lx_error(tok, pf + "-string: unmatched '" + cs + "'"), p_start, p_end)
+        end
+        if tok.extra == 0 and tok.level == 0:
+          return lx_mk(tok, token, lx_error(tok, "unmatched '" + cs + "'"), p_start, p_end)
+        end
+        if tok.level > 0:
+          tok.level = tok.level - 1
+          i64 opening = tok.pst[tok.level]
+          i64 matched = ((opening == '(' and c == ')') or (opening == '[' and c == ']') or (opening == '{' and c == '}')) ? 1 : 0
+          if matched == 0:
+            if curf >= 0 and opening == '{':
+              i64 bd = lx_ft_bracket_depth(tok, curf)
+              if bd == tok.fts[curf].rdepth - 1:
+                std::string pf3(1, static_cast<char>(strprefix(tok.fts[curf].kind)));
+                return lx_mk(tok, token, lx_error(tok, pf3 + "-string: unmatched '" + cs + "'"), p_start, p_end)
+              end
+            end
+            std::string os(1, static_cast<char>(opening));
+            if tok.extra != 0:
+              gonext = 0
+            elseif tok.plineno[tok.level] != tok.lineno:
+              return lx_mk(tok, token, lx_error(tok, "closing parenthesis '" + cs + "' does not match opening parenthesis '" + os + "' on line " + std::to_string(tok.plineno[tok.level])), p_start, p_end)
+            else:
+              return lx_mk(tok, token, lx_error(tok, "closing parenthesis '" + cs + "' does not match opening parenthesis '" + os + "'"), p_start, p_end)
+            end
+          end
+        end
+        if curf >= 0 and lx_close_ft_expr(tok, curf, c) < 0:
+          return lx_mk(tok, token, TK_ERRORTOKEN, p_start, p_end)
+        end
+      end
+      if c < 32 or c == 127:
+        char hb[64];
+        std::snprintf(hb, 64, "invalid non-printable character U+%04X", static_cast<unsigned>(c));
+        return lx_mk(tok, token, lx_error(tok, std::string(hb)), p_start, p_end)
+      end
+      if c == '=' and curf >= 0:
+        lx_mark_ft_debug(tok, curf)
+      end
+      p_start = tok.start
+      p_end = tok.cur
+      return lx_mk(tok, token, tok_one(c), p_start, p_end)
+    end
+    if gonext == 1:
+      next
+    end
+  end
+end
+
+
+func(lx_get_ftstring(LTok& tok, i64 cf, LToken& token)) -> i64:
+  i64 p_start = -1
+  i64 p_end = -1
+  i64 end_quote_size = 0
+  i64 unicode_escape = 0
+  i64 quote = tok.fts[cf].quote
+  i64 quote_size = tok.fts[cf].qsize
+  i64 in_format_spec = (tok.fts[cf].mode == FM_SPEC) ? 1 : 0
+  i64 raw = is_rawk(tok.fts[cf].kind)
+  tok.start = tok.cur
+  tok.sline = tok.lineno
+  tok.scol = byte_col(tok)
+  while end_quote_size != quote_size:
+    i64 c = tok_nextc(tok)
+    if tok.done == E_ERROR or tok.done == E_DECODE:
+      return lx_mk(tok, token, TK_ERRORTOKEN, p_start, p_end)
+    end
+    if c == -1 or (quote_size == 1 and c == '\n'):
+      if tok_failed(tok) == 1:
+        return lx_mk(tok, token, TK_ERRORTOKEN, p_start, p_end)
+      end
+      i64 pfc = strprefix(tok.fts[cf].kind)
+      std::string pf(1, static_cast<char>(pfc));
+      if c == -1 and tok.allow_inc != 0:
+        i64 mid2 = (is_ft(tok.fts[cf].kind) == 1) ? TK_TSTRING_MIDDLE : TK_FSTRING_MIDDLE
+        i64 type = lx_incomplete_string_token(tok, token, mid2, tok.fts[cf].start, tok.fts[cf].sline, tok.fts[cf].scol)
+        i64 endp = tok.cur
+        if endp > tok.start and tok.implicit_nl != 0:
+          endp = endp - 1
+        end
+        token.s = tok.start
+        token.e = endp
+        token.sl = tok.sline
+        token.sc = tok.scol
+        token.el = tok.lineno
+        token.ec = endp - tok.line_start
+        token.israw = raw
+        return type
+      end
+      if in_format_spec == 1 and c == '\n':
+        return lx_mk(tok, token, lx_error(tok, pf + "-string: newlines are not allowed in format specifiers for single quoted " + pf + "-strings"), p_start, p_end)
+      end
+      i64 end_lineno = tok.lineno
+      i64 sline = tok.fts[cf].sline
+      i64 scol = tok.fts[cf].scol
+      i64 cursor_offset = scol + 1
+      if quote_size == 3:
+        lx_error_at(tok, "unterminated triple-quoted " + pf + "-string literal (detected at line " + std::to_string(end_lineno) + ")", cursor_offset, sline)
+        if c != '\n':
+          tok.done = E_EOFS
+        end
+        return lx_string_error_token(tok, token, tok.fts[cf].start, sline, scol)
+      end
+      lx_error_at(tok, "unterminated " + pf + "-string literal (detected at line " + std::to_string(end_lineno) + ")", cursor_offset, sline)
+      return lx_string_error_token(tok, token, tok.fts[cf].start, sline, scol)
+    end
+    if c == quote:
+      end_quote_size = end_quote_size + 1
+      next
+    end
+    end_quote_size = 0
+    if c == '{':
+      i64 peek = tok_nextc(tok)
+      if peek != '{' or in_format_spec == 1:
+        tok_backup(tok, peek)
+        i64 expr_start = tok.cur
+        tok_backup(tok, c)
+        if lx_begin_ft_expr(tok, cf, expr_start) < 0:
+          return lx_mk(tok, token, TK_ERRORTOKEN, p_start, p_end)
+        end
+        p_start = tok.start
+        p_end = tok.cur
+        if p_start == p_end:
+          return lx_get_normal(tok, cf, token)
+        end
+      else:
+        p_start = tok.start
+        p_end = tok.cur - 1
+      end
+      return lx_emit_middle(tok, token, cf, p_start, p_end, raw)
+    elseif c == '}':
+      if unicode_escape == 1:
+        p_start = tok.start
+        p_end = tok.cur
+        return lx_emit_middle(tok, token, cf, p_start, p_end, raw)
+      end
+      i64 peek2 = tok_nextc(tok)
+      i64 bracket_depth = lx_ft_bracket_depth(tok, cf)
+      if peek2 == '}' and in_format_spec == 0 and bracket_depth == 0:
+        p_start = tok.start
+        p_end = tok.cur - 1
+      else:
+        tok_backup(tok, peek2)
+        if in_format_spec == 0 and bracket_depth == 0:
+          if tok.start == tok.cur - 1:
+            std::string pf2(1, static_cast<char>(strprefix(tok.fts[cf].kind)));
+            return lx_mk(tok, token, lx_error(tok, pf2 + "-string: single '}' is not allowed"), p_start, p_end)
+          end
+          tok_backup(tok, c)
+          p_start = tok.start
+          p_end = tok.cur
+          return lx_emit_middle(tok, token, cf, p_start, p_end, raw)
+        end
+        tok_backup(tok, c)
+        tok.fts[cf].mode = FM_EXPR
+        p_start = tok.start
+        p_end = tok.cur
+      end
+      return lx_emit_middle(tok, token, cf, p_start, p_end, raw)
+    elseif c == '\\':
+      i64 peek3 = tok_nextc(tok)
+      if peek3 == '\r':
+        peek3 = tok_nextc(tok)
+      end
+      if peek3 == '{' or peek3 == '}':
+        if raw == 0:
+          tok.warns = tok.warns + 1
+        end
+        tok_backup(tok, peek3)
+        next
+      end
+      if raw == 0:
+        if peek3 == 'N':
+          peek3 = tok_nextc(tok)
+          if peek3 == '{':
+            unicode_escape = 1
+          else:
+            tok_backup(tok, peek3)
+          end
+        end
+      end
+    end
+  end
+  p_start = tok.start
+  p_end = tok.cur
+  if p_end - quote_size == p_start:
+    i64 end_token = (is_ft(tok.fts[cf].kind) == 1) ? TK_TSTRING_END : TK_FSTRING_END
+    tok.fts.pop_back();
+    return lx_mk(tok, token, end_token, p_start, p_end)
+  end
+  range(qi, 0, quote_size):
+    tok_backup(tok, quote)
+  end
+  p_end = tok.cur
+  return lx_emit_middle(tok, token, cf, p_start, p_end, raw)
+end
+
+func(lx_tokenizer_get(LTok& tok, LToken& token)) -> i64:
+  token.meta = "";
+  token.hasmeta = 0
+  i64 curf = static_cast<i64>(tok.fts.size()) - 1
+  i64 result = 0
+  if curf < 0:
+    result = lx_get_normal(tok, -1, token)
+  elseif tok.fts[curf].mode == FM_EXPR:
+    result = lx_get_normal(tok, curf, token)
+  else:
+    result = lx_get_ftstring(tok, curf, token)
+  end
+  if tok_failed(tok) == 1 and tok.done != E_INCOMPLETE:
+    result = TK_ERRORTOKEN
+  end
+  token.type = result
+  return result
+end

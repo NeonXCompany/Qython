@@ -1,0 +1,17 @@
+# string: method, slicing, f-string dengan format
+s = "Halo Qython"
+print(len(s), s.upper(), s.lower())
+print(s[0], s[-1], s[5:], s[:4])
+print(s.replace("Halo", "Hai"), s.find("Q"), s.startswith("Ha"), s.endswith("on"))
+kata = "satu,dua,tiga".split(",")
+print(kata, len(kata))
+print("-".join(kata))
+print("  rapi  ".strip() + "!")
+print("ab" * 3, "x" + "y")
+nama = "Qython"
+versi = 0.1
+print(f"{nama} v{versi}")
+print(f"{3.14159:.2f} | {42:>6} | {'kiri':<6}| {7:03d}")
+print("a" < "b", "abc" == "abc", "ha" in "chaos")
+print(str(12) + "3", int("40") + 2, float("2.5") * 2)
+print(ord("A"), chr(97))

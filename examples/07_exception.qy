@@ -1,0 +1,68 @@
+# try/except/finally, raise, exception buatan sendiri, assert
+class SaldoKurang(Exception):
+    pass
+
+def tarik(saldo, jumlah):
+    if jumlah <= 0:
+        raise ValueError("jumlah harus positif")
+    if jumlah > saldo:
+        raise SaldoKurang("saldo kurang")
+    return saldo - jumlah
+
+for jumlah in [30, 500, -5]:
+    try:
+        print("sisa:", tarik(100, jumlah))
+    except SaldoKurang as e:
+        print("gagal:", e)
+    except ValueError as e:
+        print("salah:", e)
+    finally:
+        print("selesai", jumlah)
+
+try:
+    print(10 // 0)
+except ZeroDivisionError as e:
+    print("galat:", e)
+
+try:
+    data = [1, 2, 3]
+    print(data[10])
+except IndexError as e:
+    print("galat:", e)
+
+try:
+    d = {"a": 1}
+    print(d["b"])
+except KeyError as e:
+    print("kunci hilang:", e)
+
+try:
+    print(tidak_ada)
+except NameError:
+    print("nama tidak ada")
+
+try:
+    int("abc")
+except (TypeError, ValueError) as e:
+    print("galat nilai:", e)
+
+def aman(x):
+    try:
+        return 100 // x
+    except ZeroDivisionError:
+        return -1
+
+print(aman(5), aman(0))
+
+try:
+    try:
+        raise RuntimeError("dalam")
+    except ValueError:
+        print("tidak kena")
+except RuntimeError as e:
+    print("luar menangkap:", e)
+
+try:
+    assert 1 + 1 == 3, "matematika rusak"
+except AssertionError as e:
+    print(e)

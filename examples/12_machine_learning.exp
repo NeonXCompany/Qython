@@ -1,0 +1,16 @@
+== 1. Regresi linear (gradient descent): y = 3x + 2 ==
+w = 2.994  b = 2.027  mse = 0.0120
+prediksi x=10 -> 31.97
+== 2. Regresi logistik: dua kelompok titik ==
+akurasi: 120/120
+P(kelas 1 | (1.5, 1.5)) = 0.160
+P(kelas 1 | (5.0, 5.0)) = 0.885
+== 3. K-means (k = 2) ==
+pusat 0: (1.94, 2.07)  anggota: 60
+pusat 1: (5.13, 4.99)  anggota: 60
+== 4. Jaringan saraf 2-4-1 belajar XOR ==
+0 XOR 0 -> 0.015  (kelas 0)
+0 XOR 1 -> 0.982  (kelas 1)
+1 XOR 0 -> 0.980  (kelas 1)
+1 XOR 1 -> 0.023  (kelas 0)
+benar: 4/4

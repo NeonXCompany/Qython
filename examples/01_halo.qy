@@ -1,0 +1,11 @@
+# Program pertama Qython: variabel, angka, string, f-string
+nama = "Dunia"
+umur = 25
+tinggi = 1.75
+print("Halo,", nama)
+print("Umur:", umur, "tahun, tinggi:", tinggi, "m")
+print(umur + 5, umur * 2, umur // 4, umur % 4, umur ** 2)
+print(7 / 2, 2 ** 10, 2 ** -2)
+print(True, False, None)
+print(1 < 2, 2 < 1, 1 == 1.0)
+print(f"{nama} berumur {umur} tahun")
