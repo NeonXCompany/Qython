@@ -1,0 +1,12 @@
+# Sembunyikan bahasa lain dari bar statistik GitHub biar nggak salah kira
+*.sh linguist-detectable=false
+*.py linguist-detectable=false
+*.cpp linguist-detectable=false
+*.hpp linguist-detectable=false
+*.c linguist-detectable=false
+*.h linguist-detectable=false
+
+# Biar .obq & .obh tetap punya warna syntax highlighting yang rapi pas dibuka,
+# TAPI tidak dihitung sebagai bahasa lain di bar statistik repo!
+*.obq linguist-language=Objective-C linguist-detectable=false
+*.obh linguist-language=Objective-C linguist-detectable=false
