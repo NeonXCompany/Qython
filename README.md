@@ -396,3 +396,5 @@ binary ARM64 (emulator qemu-user).
 Arsitektur: `sumber .qy` -> lexer resmi CPython (port OQ) -> compiler satu lintasan -> instruksi (nama opcode CPython) -> VM.
 VM menjalankan instruksi langsung, jadi hasilnya bukan bytecode CPython. Penulisan ulang ini bukan port baris-per-baris
 dari `flowgraph.c`/`symtable.c`/`codegen.c`; hanya `opcode*.h` dan `assemble.c` yang dipindahkan apa adanya.
+
+![Built with Objective Quartz](https://img.shields.io/badge/built%20with-Objective%20Quartz-8A2BE2)
