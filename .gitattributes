@@ -1,0 +1,3 @@
+# Kasih warna syntax highlighting mirip Objective-C (atau ganti ke C / Swift sesuai sintaks aslinya)
+*.obq linguist-language=Objective-C
+*.obh linguist-language=Objective-C
